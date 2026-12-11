@@ -11078,6 +11078,10 @@ boolean pc_menu_event_function_invoke(
 				profile_screen_open(FALSE);
 		}
 #endif
+		else if (!strcmp(name, "port nothing"))
+		{
+			/* (a press the menus consume and do nothing with: the PS4 main menu's B) */
+		}
 		else if (!strcmp(name, "port settings save"))
 		{
 			settings_each(screen_of(widget), setting_changed_save_preset);
