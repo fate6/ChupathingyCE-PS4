@@ -37,6 +37,20 @@ static inline uint64_t draw_cycles(void) { return 0; }
 #endif
 static uint64_t section_pipeline, section_data, section_textures, section_descriptors, section_record;
 
+/* the state bound last in the frame's command buffer: repeated values are not set again */
+static VkPipeline last_pipeline;
+static VkViewport last_viewport;
+static VkRect2D last_scissor;
+static float last_depth_bias_constant, last_depth_bias_slope;
+static float last_blend_constants[4];
+static uint32_t last_stencil_compare, last_stencil_write, last_stencil_reference;
+static int draw_state_valid;
+
+void host_vk_draw_state_reset(void)
+{
+	draw_state_valid = 0;
+}
+
 /* ---------- barriers */
 
 /* a full barrier (all commands to all commands, memory read and write) from one layout to another, outside a rendering */
@@ -224,6 +238,8 @@ static VkSampler sampler_get(const struct vk_sampler_state *state)
 void host_vk_draw_frame_reset(struct host_vk_frame *frame)
 {
 	unsigned index;
+
+	draw_state_valid = 0;
 
 	for (index = 0; index < frame->pool_count; index++)
 		HOST_VK_CHECK(vkResetDescriptorPool(B.device, frame->pools[index], 0));
@@ -731,7 +747,11 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	section_descriptors += draw_cycles() - at;
 
 	at = draw_cycles();
-	vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+	if (!draw_state_valid || pipeline != last_pipeline)
+	{
+		vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+		last_pipeline = pipeline;
+	}
 	vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, B.draw_layout, 0, 1, &set, 0, NULL);
 
 	/* the viewport in the target's pixels with a negative height (y from the bottom of its rectangle, the height negated:
@@ -745,7 +765,11 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	viewport.height = -draw->viewport[3];
 	viewport.minDepth = depth_min;
 	viewport.maxDepth = depth_max;
-	vkCmdSetViewport(command, 0, 1, &viewport);
+	if (!draw_state_valid || memcmp(&viewport, &last_viewport, sizeof(viewport)))
+	{
+		vkCmdSetViewport(command, 0, 1, &viewport);
+		last_viewport = viewport;
+	}
 	/* the scissor follows the viewport, within the render area; one with no area is as GL has it, off */
 	x0 = draw->scissor[0];
 	y0 = draw->scissor[1];
@@ -773,12 +797,39 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	scissor.offset.y = (int32_t)y0;
 	scissor.extent.width = (uint32_t)(x1 - x0);
 	scissor.extent.height = (uint32_t)(y1 - y0);
-	vkCmdSetScissor(command, 0, 1, &scissor);
-	vkCmdSetDepthBias(command, draw->depth_bias_constant, 0.0f, draw->depth_bias_slope);
-	vkCmdSetBlendConstants(command, draw->blend_constants);
-	vkCmdSetStencilCompareMask(command, VK_STENCIL_FACE_FRONT_AND_BACK, draw->stencil_compare_mask);
-	vkCmdSetStencilWriteMask(command, VK_STENCIL_FACE_FRONT_AND_BACK, draw->stencil_write_mask);
-	vkCmdSetStencilReference(command, VK_STENCIL_FACE_FRONT_AND_BACK, draw->stencil_reference);
+	if (!draw_state_valid || memcmp(&scissor, &last_scissor, sizeof(scissor)))
+	{
+		vkCmdSetScissor(command, 0, 1, &scissor);
+		last_scissor = scissor;
+	}
+	if (!draw_state_valid || draw->depth_bias_constant != last_depth_bias_constant ||
+		draw->depth_bias_slope != last_depth_bias_slope)
+	{
+		vkCmdSetDepthBias(command, draw->depth_bias_constant, 0.0f, draw->depth_bias_slope);
+		last_depth_bias_constant = draw->depth_bias_constant;
+		last_depth_bias_slope = draw->depth_bias_slope;
+	}
+	if (!draw_state_valid || memcmp(draw->blend_constants, last_blend_constants, sizeof(last_blend_constants)))
+	{
+		vkCmdSetBlendConstants(command, draw->blend_constants);
+		memcpy(last_blend_constants, draw->blend_constants, sizeof(last_blend_constants));
+	}
+	if (!draw_state_valid || draw->stencil_compare_mask != last_stencil_compare)
+	{
+		vkCmdSetStencilCompareMask(command, VK_STENCIL_FACE_FRONT_AND_BACK, draw->stencil_compare_mask);
+		last_stencil_compare = draw->stencil_compare_mask;
+	}
+	if (!draw_state_valid || draw->stencil_write_mask != last_stencil_write)
+	{
+		vkCmdSetStencilWriteMask(command, VK_STENCIL_FACE_FRONT_AND_BACK, draw->stencil_write_mask);
+		last_stencil_write = draw->stencil_write_mask;
+	}
+	if (!draw_state_valid || draw->stencil_reference != last_stencil_reference)
+	{
+		vkCmdSetStencilReference(command, VK_STENCIL_FACE_FRONT_AND_BACK, draw->stencil_reference);
+		last_stencil_reference = draw->stencil_reference;
+	}
+	draw_state_valid = 1;
 
 	vkCmdBindVertexBuffers(command, 0, draw->state.binding_count, buffers, offsets);
 	if (draw->indexed)

@@ -265,6 +265,8 @@ struct host_vk_target *host_vk_target_at(uint32_t data);
 void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size);
 /* the draws' sections, as log_statistics's line: their shares of the draw work since the last call, then reset */
 void host_vk_draw_section_statistics(char *text, size_t size);
+/* the per-draw state cache: the next draw sets everything again (a rendering's end, a frame's start) */
+void host_vk_draw_state_reset(void);
 /* the frame's descriptor pools are reset, its fence having passed (host_vk_frame_command) */
 void host_vk_draw_frame_reset(struct host_vk_frame *frame);
 /* the draw's pools and samplers are let go when the backend is */

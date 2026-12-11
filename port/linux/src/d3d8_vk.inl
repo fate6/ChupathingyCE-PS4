@@ -54,6 +54,9 @@ static struct
 	/* the game's window (host_vk_window) */
 	void *window;
 } vk;
+
+/* (the texture cache's and vk_texture_get's entries: the definition is with the texture table) */
+struct vk_texture;
 /* ---------- the command stream (vk_commands.h)
 
 Commands are written here over a frame and handed to the host half
@@ -1280,7 +1283,7 @@ static unsigned long stage_texture_mode_of(int stage)
 }
 
 static BOOL vk_texture_get(const DWORD *resource, const D3DCOLOR *palette, struct xgpu_texture_description *description,
-	uint32_t *id, BOOL *mipmapped, long *override);
+	uint32_t *id, BOOL *mipmapped, long *override, struct vk_texture **used);
 static int vk_mcc_texture_get(const DWORD *resource, const D3DCOLOR *palette, struct xgpu_texture_description *description,
 	uint32_t *id, BOOL *mipmapped, long *override);
 
@@ -1361,9 +1364,49 @@ static void composite_send(unsigned long data, const struct xgpu_texture_descrip
 /* what each stage samples, and the scale a linear texture's coordinates get; the key's part of them (bind_textures in
 d3d8_gl.c, bg_bind_textures in d3d8_bgfx.inl): the stages' sampler types, and stage 0's coverage_alpha and point_threshold
 (a high-res HUD meter in the bitmap's place: hud_hires.h) */
+struct vk_texture;
+
+/* the result of textures_make for a set of bound textures and texture
+states: the same material draws many times a frame, and the lookups are the
+work (rendered_find, the atlases, the MCC and texture caches, the samplers) */
+struct texture_cache_key
+{
+	unsigned long serial, map_generation;
+	int hires_settings, atlas_fields;
+	unsigned long textures[D3DTSS_MAXSTAGES], palettes[D3DTSS_MAXSTAGES], modes[D3DTSS_MAXSTAGES];
+	DWORD states[D3DTSS_MAXSTAGES][10];
+	DWORD blend[3];
+};
+
+struct texture_cache_entry
+{
+	struct texture_cache_key key;
+	struct vk_draw_texture textures[D3DTSS_MAXSTAGES];
+	float scale[D3DTSS_MAXSTAGES][4];
+	unsigned char sampler_type[D3DTSS_MAXSTAGES];
+	unsigned char text_fields, coverage_alpha, point_threshold;
+	struct vk_texture *used[D3DTSS_MAXSTAGES];
+	unsigned char valid;
+};
+
+#define TEXTURE_CACHE_ENTRIES 256
+static struct texture_cache_entry texture_cache[TEXTURE_CACHE_ENTRIES];
+
+static void texture_key_make(struct texture_cache_key *key);
+static int texture_cache_get(const struct texture_cache_key *key, struct vk_draw_texture *textures,
+	struct nv2a_pixel_shader_key *pkey, float scale[D3DTSS_MAXSTAGES][4]);
+static void texture_cache_put(const struct texture_cache_key *key, const struct vk_draw_texture *textures,
+	const struct nv2a_pixel_shader_key *pkey, const float scale[D3DTSS_MAXSTAGES][4], struct vk_texture *const *used);
+
 static void textures_make(struct vk_command_draw *draw, struct nv2a_pixel_shader_key *key, float texture_scale[4][4])
 {
+	struct texture_cache_key ckey;
+	struct vk_texture *used[D3DTSS_MAXSTAGES] = { NULL, NULL, NULL, NULL };
 	int stage;
+
+	texture_key_make(&ckey);
+	if (texture_cache_get(&ckey, draw->textures, key, texture_scale))
+		return;
 
 	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 	{
@@ -1453,7 +1496,8 @@ static void textures_make(struct vk_command_draw *draw, struct nv2a_pixel_shader
 					}
 				}
 				if (mcc == 0 || (mcc < 0 &&
-					!vk_texture_get((const DWORD *)texture, palette, &description, &id, &mipmapped, &override)))
+					!vk_texture_get((const DWORD *)texture, palette, &description, &id, &mipmapped, &override,
+						&used[stage])))
 					id = 0;
 				else if (override >= 0)
 				{
@@ -1493,6 +1537,7 @@ static void textures_make(struct vk_command_draw *draw, struct nv2a_pixel_shader
 	key->coverage_alpha = key->coverage_alpha && D3D__RenderState[D3DRS_ALPHABLENDENABLE] &&
 		D3D__RenderState[D3DRS_SRCBLEND] == D3DBLEND_CONSTANTCOLOR &&
 		D3D__RenderState[D3DRS_DESTBLEND] == D3DBLEND_SRCALPHA;
+	texture_cache_put(&ckey, draw->textures, key, texture_scale, used);
 }
 
 /* a draw: prepare_draw and the draw calls of d3d8_gl.c, as one VK_COMMAND_DRAW. index_data is the game's indices (NULL for
@@ -1894,6 +1939,96 @@ struct vk_texture
 };
 
 static struct vk_texture *vk_textures[VK_TEXTURE_BUCKETS];
+
+/* ---------- the texture stage cache (texture_cache_key) */
+
+static void texture_key_make(struct texture_cache_key *key)
+{
+	int stage;
+
+	key->serial = memory_watch_serial();
+	key->map_generation = halo_map_generation;
+	key->hires_settings = hud_hires_settings();
+	key->atlas_fields = text_hires_atlas_fields();
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		key->textures[stage] = (unsigned long)device.textures[stage];
+		key->palettes[stage] = (unsigned long)device.palettes[stage];
+		key->modes[stage] = stage_texture_mode_of(stage);
+		key->states[stage][0] = D3D__TextureState[stage][D3DTSS_MINFILTER];
+		key->states[stage][1] = D3D__TextureState[stage][D3DTSS_MIPFILTER];
+		key->states[stage][2] = D3D__TextureState[stage][D3DTSS_MAGFILTER];
+		key->states[stage][3] = D3D__TextureState[stage][D3DTSS_MAXMIPLEVEL];
+		key->states[stage][4] = D3D__TextureState[stage][D3DTSS_MIPMAPLODBIAS];
+		key->states[stage][5] = D3D__TextureState[stage][D3DTSS_ADDRESSU];
+		key->states[stage][6] = D3D__TextureState[stage][D3DTSS_ADDRESSV];
+		key->states[stage][7] = D3D__TextureState[stage][D3DTSS_ADDRESSW];
+		key->states[stage][8] = D3D__TextureState[stage][D3DTSS_BORDERCOLOR];
+		key->states[stage][9] = D3D__TextureState[stage][D3DTSS_MAXANISOTROPY];
+	}
+	key->blend[0] = D3D__RenderState[D3DRS_ALPHABLENDENABLE];
+	key->blend[1] = D3D__RenderState[D3DRS_SRCBLEND];
+	key->blend[2] = D3D__RenderState[D3DRS_DESTBLEND];
+}
+
+static unsigned texture_cache_hash(const struct texture_cache_key *key)
+{
+	const unsigned char *bytes = (const unsigned char *)key;
+	unsigned hash = 2166136261u, index;
+
+	for (index = 0; index < sizeof(*key); index++)
+		hash = (hash ^ bytes[index]) * 16777619u;
+	return hash & (TEXTURE_CACHE_ENTRIES - 1);
+}
+
+static int texture_cache_get(const struct texture_cache_key *key, struct vk_draw_texture *textures,
+	struct nv2a_pixel_shader_key *pkey, float scale[D3DTSS_MAXSTAGES][4])
+{
+	struct texture_cache_entry *entry = &texture_cache[texture_cache_hash(key)];
+	int stage;
+
+	if (!entry->valid || memcmp(&entry->key, key, sizeof(*key)))
+		return 0;
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		struct vk_texture *used = entry->used[stage];
+
+		if (used && (!used->created || used->id != entry->textures[stage].id))
+			return 0;
+	}
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		textures[stage] = entry->textures[stage];
+		pkey->sampler_type[stage] = entry->sampler_type[stage];
+		memcpy(scale[stage], entry->scale[stage], sizeof(entry->scale[stage]));
+		if (entry->used[stage])
+			entry->used[stage]->used_frame = vk.frame;
+	}
+	pkey->text_fields = entry->text_fields;
+	pkey->coverage_alpha = entry->coverage_alpha;
+	pkey->point_threshold = entry->point_threshold;
+	return 1;
+}
+
+static void texture_cache_put(const struct texture_cache_key *key, const struct vk_draw_texture *textures,
+	const struct nv2a_pixel_shader_key *pkey, const float scale[D3DTSS_MAXSTAGES][4], struct vk_texture *const *used)
+{
+	struct texture_cache_entry *entry = &texture_cache[texture_cache_hash(key)];
+	int stage;
+
+	entry->key = *key;
+	memcpy(entry->textures, textures, sizeof(entry->textures));
+	memcpy(entry->scale, scale, sizeof(entry->scale));
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		entry->sampler_type[stage] = pkey->sampler_type[stage];
+		entry->used[stage] = used[stage];
+	}
+	entry->text_fields = pkey->text_fields;
+	entry->coverage_alpha = pkey->coverage_alpha;
+	entry->point_threshold = pkey->point_threshold;
+	entry->valid = 1;
+}
 /* the image numbers (the backend's table has VK_TEXTURE_LIMIT of them, 0 being no texture): handed out in order, and taken
 back when an image is let go */
 static uint32_t vk_id_next = 1;
@@ -2099,7 +2234,7 @@ static void vk_texture_upload(struct vk_texture *entry, const unsigned char *bas
 
 /* a stage's texture (xgpu_texture_get's), uploaded again when its pages have been written; FALSE if it cannot be drawn */
 static BOOL vk_texture_get(const DWORD *resource, const D3DCOLOR *palette, struct xgpu_texture_description *description,
-	uint32_t *id, BOOL *mipmapped, long *override)
+	uint32_t *id, BOOL *mipmapped, long *override, struct vk_texture **used)
 {
 	DWORD data = resource[1], format_word = resource[3], size_word = resource[4];
 	BOOL palettized = ((format_word & D3DFORMAT_FORMAT_MASK) >> D3DFORMAT_FORMAT_SHIFT) == 0x0b;
@@ -2110,6 +2245,8 @@ static BOOL vk_texture_get(const DWORD *resource, const D3DCOLOR *palette, struc
 	unsigned long generation;
 
 	*override = -1;
+	if (used)
+		*used = NULL;
 	for (entry = vk_textures[bucket]; entry; entry = entry->next)
 	{
 		if (entry->data == data && entry->format_word == format_word && entry->size_word == size_word &&
@@ -2186,6 +2323,8 @@ static BOOL vk_texture_get(const DWORD *resource, const D3DCOLOR *palette, struc
 	if (entry->failed || !entry->created)
 		return FALSE;
 	entry->used_frame = vk.frame;
+	if (used)
+		*used = entry;
 	*id = entry->id;
 	*mipmapped = entry->mipmapped;
 	return TRUE;

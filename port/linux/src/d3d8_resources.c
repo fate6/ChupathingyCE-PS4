@@ -121,10 +121,13 @@ void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned lo
 	}
 }
 
+unsigned long halo_map_generation = 1;
+
 void halo_mirror_new_map(void)
 {
 	memset(mirror_ranges, 0, sizeof(mirror_ranges));
 	mirror_arena_used = 0;
+	halo_map_generation++;
 }
 
 static unsigned long floor_log2_unsigned(unsigned long value)

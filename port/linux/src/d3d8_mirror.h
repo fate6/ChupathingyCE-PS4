@@ -25,6 +25,8 @@ void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned lo
 /* a map's geometry is new: forget every range (the host's copies stay, as
 their ids are never reused) */
 void halo_mirror_new_map(void);
+/* bumped at each map's start, for caches that must not cross maps */
+extern unsigned long halo_map_generation;
 
 /* whether an address is in an index buffer the game made as dynamic
 (D3DUSAGE_DYNAMIC: rewritten every frame; d3d8_resources.c) */

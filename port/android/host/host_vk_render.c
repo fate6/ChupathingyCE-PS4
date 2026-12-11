@@ -486,6 +486,7 @@ fail:
 
 void host_vk_rendering_end(void)
 {
+	host_vk_draw_state_reset();
 	if (B.rendering)
 	{
 		/* a query may not span the rendering's end */
