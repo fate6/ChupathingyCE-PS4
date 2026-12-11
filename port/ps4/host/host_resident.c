@@ -32,6 +32,11 @@ file is evicted.
 #define RESIDENT_PATH 512
 #define RESIDENT_DESCRIPTORS 1024
 #define RESIDENT_GROWTH_MINIMUM (1u << 20)
+/* the preload waits this long, so the menu's own map and shader cache load
+first (at once, the two together took 4.6 s instead of 1.7) */
+#define RESIDENT_PRELOAD_DELAY 1500000
+
+int32_t ps4_usleep(uint32_t microseconds) __asm__("sceKernelUsleep");
 
 struct resident_file
 {
@@ -62,7 +67,10 @@ static int resident_wanted(const char *path)
 	name = strrchr(path, '/');
 	name = name ? name + 1 : path;
 	dot = strrchr(name, '.');
-	return dot && !strcmp(dot, ".map");
+	if (dot && !strcmp(dot, ".map"))
+		return 1;
+	/* a checkpoint's saved game (20 MB), read back when it loads */
+	return !strcmp(name, "savegame.bin");
 }
 
 static void resident_release(struct resident_file *file)
@@ -171,7 +179,13 @@ void host_resident_attach(int fd, const char *path, int flags)
 {
 	struct resident_file *file;
 
+	struct stat information;
+
 	if (fd < 0 || fd >= RESIDENT_DESCRIPTORS || !resident_wanted(path))
+		return;
+	/* (the save folder has small .map files of its own: the profile's hdmu.map) */
+	if (stat(path, &information) != 0 || !S_ISREG(information.st_mode) ||
+		information.st_size < (off_t)RESIDENT_GROWTH_MINIMUM)
 		return;
 	pthread_mutex_lock(&resident_lock);
 	file = resident_find(path);
@@ -233,8 +247,13 @@ static size_t resident_copy(int fd, void *buffer, size_t size, off_t offset)
 			served = file->size - (size_t)offset;
 			if (served > size)
 				served = size;
+			uint64_t before = file->served;
+
 			memcpy(buffer, file->data + offset, served);
 			file->served += served;
+			if (file->served / (64u << 20) != before / (64u << 20))
+				host_logf(HOST_LOG_INFO, "resident: %s: %llu MB served from memory", file->path,
+					(unsigned long long)(file->served >> 20));
 			file->last_use = ++resident_clock;
 		}
 	}
@@ -383,7 +402,16 @@ static void *preload_thread(void *argument)
 {
 	struct preload_job *job = argument;
 
+	ps4_usleep(RESIDENT_PRELOAD_DELAY);
 	host_resident_preload(job->path);
+	/* the checkpoint's saved game too, after the map */
+	{
+		char savegame[RESIDENT_PATH];
+
+		snprintf(savegame, sizeof(savegame), "%.*s/savegame.bin",
+			(int)(strlen(job->path) - strlen(strrchr(job->path, '/'))), job->path);
+		host_resident_preload(savegame);
+	}
 	free(job);
 	return NULL;
 }
