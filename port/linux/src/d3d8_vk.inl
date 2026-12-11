@@ -1276,7 +1276,6 @@ static void textures_make(struct vk_command_draw *draw, struct nv2a_pixel_shader
 			out->sampler_type = key->sampler_type[stage];
 			continue;
 		}
-			continue;
 		{
 			struct xgpu_texture_description description;
 			const D3DCOLOR *palette = device.palettes[stage] && device.palettes[stage]->Data ?
