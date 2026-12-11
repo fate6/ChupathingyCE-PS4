@@ -49,12 +49,16 @@ mkdir -p "$STAGE/sce_sys"
 cp "$EBOOT" "$STAGE/eboot.bin"
 cp "$SRC/build/ps4/halo_guest.elf" "$STAGE/halo_guest.elf"
 cp "$SRC/build/ps4/brokers.txt" "$STAGE/brokers.txt"
-# the home screen art: from art/ with Pillow, else the pair kept in scripts/art (make-art.py ran there
+# the home screen art: from art/ with Pillow (the player's own ui.map), else a pair kept in
+# scripts/art beside the script (a local one, not in the repository), else a plain placeholder
+# that carries no game art (make-placeholder-art.py), so a fresh clone builds
 if python3 -c 'import PIL' 2>/dev/null; then
     python3 "$HERE/make-art.py" "$HERE/../art" "$STAGE/sce_sys"
-else
+elif [ -f "$HERE/art/icon0.png" ] && [ -f "$HERE/art/pic1.png" ]; then
     cp "$HERE/art/icon0.png" "$HERE/art/pic1.png" "$STAGE/sce_sys/"
     echo "art: scripts/art (Pillow is not installed here)"
+else
+    python3 "$HERE/make-placeholder-art.py" "$STAGE/sce_sys"
 fi
 MAPS="${OPENCE_MAPS-/mnt/e/OpenCE-data/Halo - Combat Evolved/maps}"
 if [ -n "$MAPS" ] && [ -f "$MAPS/ui.map" ]; then
