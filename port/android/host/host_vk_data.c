@@ -271,10 +271,8 @@ int host_vk_data_command(const struct vk_command_data *command, uint32_t size)
 
 		if (!mirror)
 			return 1;
-		if (command->part_offset == 0)
-			mirror->received = 0;
-		if (command->part_offset != mirror->received)
-			return bad_record("a mirror part out of order", command);
+		if ((uint64_t)command->part_offset + command->part_size > mirror->size)
+			return bad_record("a mirror part past the arena", command);
 		if (mirror->mapped && command->part_size)
 			memcpy(mirror->mapped + command->part_offset, command->payload, command->part_size);
 		mirror->received += command->part_size;

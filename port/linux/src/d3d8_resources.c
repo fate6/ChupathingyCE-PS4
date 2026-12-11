@@ -39,18 +39,19 @@ static void *allocate_resource_memory(unsigned long size)
 
 struct mirror_range
 {
-	unsigned long address, size, id;
+	unsigned long address, size, offset;
 };
 
 static struct mirror_range mirror_ranges[MIRROR_RANGE_SLOTS];
-static unsigned long mirror_next_id = 1;
+/* the arena's next free byte; 64-byte aligned so every range can start anywhere */
+static unsigned long mirror_arena_used;
 
 static unsigned mirror_range_slot(unsigned long address, unsigned long size)
 {
 	return (unsigned)(((address >> 4) ^ (size * 2654435761UL)) & (MIRROR_RANGE_SLOTS - 1));
 }
 
-int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, int *needs_upload)
+int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *offset, int *needs_upload)
 {
 	static unsigned said;
 	unsigned slot = mirror_range_slot(address, size), index;
@@ -63,18 +64,27 @@ int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *
 
 		if (!range->size)
 		{
-			*id = mirror_next_id++;
+			unsigned long at = (mirror_arena_used + 63) & ~63UL;
+
+			if (at + size > HALO_MIRROR_ARENA_SIZE)
+			{
+				if (said++ < 20)
+					platform_log("mirror: range %lx+%lx does not fit, streamed", address, size);
+				return 0;
+			}
+			mirror_arena_used = at + size;
+			*offset = at;
 			*needs_upload = 1;
 			if (said++ < 20)
-				platform_log("mirror: range %lx+%lx new (id %lu)", address, size, *id);
+				platform_log("mirror: range %lx+%lx new at %lx", address, size, at);
 			return 1;
 		}
 		if (range->address == address && range->size == size)
 		{
-			*id = range->id;
+			*offset = range->offset;
 			*needs_upload = 0;
 			if (said++ < 20)
-				platform_log("mirror: range %lx+%lx cached (id %lu)", address, size, *id);
+				platform_log("mirror: range %lx+%lx cached at %lx", address, size, range->offset);
 			return 1;
 		}
 	}
@@ -83,7 +93,7 @@ int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *
 	return 0;
 }
 
-void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned long id)
+void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned long offset)
 {
 	unsigned slot = mirror_range_slot(address, size), index;
 
@@ -95,7 +105,7 @@ void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned lo
 		{
 			range->address = address;
 			range->size = size;
-			range->id = id;
+			range->offset = offset;
 			return;
 		}
 	}
@@ -104,6 +114,7 @@ void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned lo
 void halo_mirror_new_map(void)
 {
 	memset(mirror_ranges, 0, sizeof(mirror_ranges));
+	mirror_arena_used = 0;
 }
 
 static unsigned long floor_log2_unsigned(unsigned long value)

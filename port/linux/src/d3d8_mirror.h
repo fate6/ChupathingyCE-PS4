@@ -13,12 +13,15 @@ game's dynamic buffers are never offered: those are rewritten every frame.
 #ifndef __D3D8_MIRROR_H
 #define __D3D8_MIRROR_H
 
-/* [address, address + size) as a mirror range: its id, and whether the
-caller must send its bytes first (halo_mirror_uploaded after); 0 if it must
-be streamed */
-int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, int *needs_upload);
+/* the one host buffer the ranges live in; the guest's offsets into it */
+#define HALO_MIRROR_ARENA_SIZE (128UL * 1024 * 1024)
+
+/* [address, address + size) as a mirror range: its offset in the arena, and
+whether the caller must send its bytes first (halo_mirror_uploaded after);
+0 if it must be streamed */
+int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *offset, int *needs_upload);
 /* the bytes of a range that asked for an upload have been sent */
-void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned long id);
+void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned long offset);
 /* a map's geometry is new: forget every range (the host's copies stay, as
 their ids are never reused) */
 void halo_mirror_new_map(void);

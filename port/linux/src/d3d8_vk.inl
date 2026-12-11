@@ -164,11 +164,36 @@ uint32_t vk_data_put(const void *bytes, unsigned long size)
 	return vk_data_put_id(++data_id, bytes, size);
 }
 
-/* the whole of a static buffer, for the host's mirror (d3d8_mirror.h): the
-same parts, with an id the host keeps for the run */
-static void vk_mirror_put(uint32_t id, const void *bytes, unsigned long size)
+/* a static range's bytes, at its offset in the host's mirror arena
+(d3d8_mirror.h); parts name the arena and the absolute offset */
+static void vk_mirror_put(unsigned long offset, const void *bytes, unsigned long size)
 {
-	vk_data_put_id(VK_DATA_MIRROR | id, bytes, size);
+	const unsigned char *at = bytes;
+	unsigned long done = 0;
+
+	do
+	{
+		unsigned long part = size - done, room = data_room();
+		struct vk_command_data *command;
+
+		if (room < 64 && room < part)
+		{
+			stream_flush();
+			room = data_room();
+		}
+		if (part > room)
+			part = room;
+		command = stream_command(VK_COMMAND_DATA, sizeof(*command) + part);
+		command->id = VK_DATA_MIRROR | VK_MIRROR_ARENA_ID;
+		command->part_offset = (uint32_t)(offset + done);
+		command->total_size = (uint32_t)HALO_MIRROR_ARENA_SIZE;
+		command->part_size = (uint32_t)part;
+		if (part)
+			memcpy(command->payload, at + done, part);
+		if (part & 3)
+			memset((unsigned char *)command->payload + part, 0, 4 - (part & 3));
+		done += part;
+	} while (done < size);
 }
 
 /* the pixels per unit of the bound targets: what the screen's targets are drawn at,
@@ -838,10 +863,10 @@ static unsigned long vk_mirror_ref_bytes, vk_stream_bytes;
 
 static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long size)
 {
-	unsigned long id;
+	unsigned long offset;
 	int needs_upload;
 
-	if (halo_mirror_range((unsigned long)bytes, size, &id, &needs_upload))
+	if (halo_mirror_range((unsigned long)bytes, size, &offset, &needs_upload))
 	{
 		struct vk_data_ref ref;
 
@@ -849,13 +874,13 @@ static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long s
 		vk_mirror_ref_bytes += size;
 		if (needs_upload)
 		{
-			vk_mirror_put((uint32_t)id, bytes, size);
-			halo_mirror_uploaded((unsigned long)bytes, size, id);
+			vk_mirror_put(offset, bytes, size);
+			halo_mirror_uploaded((unsigned long)bytes, size, offset);
 			vk_mirror_upload_count++;
 			vk_mirror_upload_bytes += size;
 		}
-		ref.id = VK_DATA_MIRROR | (uint32_t)id;
-		ref.offset = 0;
+		ref.id = VK_DATA_MIRROR | VK_MIRROR_ARENA_ID;
+		ref.offset = (uint32_t)offset;
 		return ref;
 	}
 	vk_stream_refs++;

@@ -137,6 +137,8 @@ struct vk_data_ref
 host keeps its bytes for the run, and a draw names the id and the byte
 offset in it. Without the bit, the id is the frame's data ring. */
 #define VK_DATA_MIRROR 0x80000000u
+/* the one mirror buffer every static range lives in */
+#define VK_MIRROR_ARENA_ID 1u
 
 /* part of the data of an id: parts of one id come in order (part_offset 0, then the
 next, until total_size), possibly in different hand-overs, and the host places all of
