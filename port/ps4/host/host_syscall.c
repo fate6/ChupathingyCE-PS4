@@ -344,7 +344,14 @@ static long guest_openat(int dirfd, uint64_t path, int flags, int mode)
 
 	if (error)
 		return error;
-	return result_of(open(resolved, host_open_flags(flags), mode));
+	{
+		int host_flags = host_open_flags(flags);
+		long fd = result_of(open(resolved, host_flags, mode));
+
+		if (fd >= 0)
+			host_resident_attach((int)fd, resolved, host_flags);
+		return fd;
+	}
 }
 
 static long guest_stat_at(int dirfd, uint64_t path, uint64_t result, int flags)
@@ -469,12 +476,19 @@ static long guest_rw_vector(int fd, uint64_t vector, int count, int64_t offset, 
 		}
 		else if (writing)
 		{
+			off_t at = positional ? offset + (off_t)total : lseek(fd, 0, SEEK_CUR);
+
+			if (at >= 0)
+				host_resident_write(fd, base, length, at);
 			done = positional ? pwrite(fd, base, length, offset + total) : write(fd, base, length);
 		}
 		else
 		{
 			host_memory_prepare_write((uint64_t)(uintptr_t)base, length);
-			done = positional ? pread(fd, base, length, offset + total) : read(fd, base, length);
+			done = positional ? host_resident_pread(fd, base, length, offset + total)
+				: host_resident_read(fd, base, length);
+			if (done < 0)
+				done = positional ? pread(fd, base, length, offset + total) : read(fd, base, length);
 		}
 		if (done < 0)
 			return total ? total : guest_error(errno);
@@ -793,22 +807,43 @@ static long long dispatch(long long number, long long a, long long b, long long 
 			return (uint32_t)c;
 		}
 		write_wait((int)a);
+		{
+			off_t position = lseek((int)a, 0, SEEK_CUR);
+
+			if (position >= 0)
+				host_resident_write((int)a, GUEST(const void *, b), (size_t)(uint32_t)c, position);
+		}
 		behind = write_behind((int)a, GUEST(const void *, b), (size_t)(uint32_t)c, -1);
 		if (behind >= 0)
 			return behind;
 		return result_of(write((int)a, GUEST(const void *, b), (size_t)(uint32_t)c));
 	}
 	case GUEST_SYS_read:
+	{
+		long resident;
+
 		host_memory_prepare_write((uint64_t)(uint32_t)b, (uint32_t)c);
+		resident = host_resident_read((int)a, GUEST(void *, b), (size_t)(uint32_t)c);
+		if (resident >= 0)
+			return resident;
 		return result_of(read((int)a, GUEST(void *, b), (size_t)(uint32_t)c));
+	}
 	case GUEST_SYS_pread64:
+	{
+		long resident;
+
 		host_memory_prepare_write((uint64_t)(uint32_t)b, (uint32_t)c);
+		resident = host_resident_pread((int)a, GUEST(void *, b), (size_t)(uint32_t)c, (off_t)d);
+		if (resident >= 0)
+			return resident;
 		return result_of(pread((int)a, GUEST(void *, b), (size_t)(uint32_t)c, (off_t)d));
+	}
 	case GUEST_SYS_pwrite64:
 	{
 		long behind;
 
 		write_wait((int)a);
+		host_resident_write((int)a, GUEST(const void *, b), (size_t)(uint32_t)c, (off_t)d);
 		behind = write_behind((int)a, GUEST(const void *, b), (size_t)(uint32_t)c, (off_t)d);
 		if (behind >= 0)
 			return behind;
@@ -826,9 +861,15 @@ static long long dispatch(long long number, long long a, long long b, long long 
 	case GUEST_SYS_openat:
 		return guest_openat((int)a, (uint64_t)b, (int)c, (int)d);
 	case GUEST_SYS_close:
+	{
+		long result;
+
 		if (a >= 0 && a <= 2)
 			return 0;
-		return result_of(close((int)a));
+		result = result_of(close((int)a));
+		host_resident_close((int)a);
+		return result;
+	}
 	case GUEST_SYS_lseek:
 		return result_of((long)lseek((int)a, (off_t)b, (int)c));
 	case GUEST_SYS_fstat:
@@ -914,9 +955,21 @@ static long long dispatch(long long number, long long a, long long b, long long 
 			return -G_EINVAL;
 		}
 	case GUEST_SYS_dup:
-		return result_of(dup((int)a));
+	{
+		long result = result_of(dup((int)a));
+
+		if (result >= 0)
+			host_resident_dup((int)a, (int)result);
+		return result;
+	}
 	case GUEST_SYS_dup3:
-		return result_of(dup2((int)a, (int)b));
+	{
+		long result = result_of(dup2((int)a, (int)b));
+
+		if (result >= 0)
+			host_resident_dup((int)a, (int)result);
+		return result;
+	}
 	case GUEST_SYS_getcwd:
 	{
 		size_t length;

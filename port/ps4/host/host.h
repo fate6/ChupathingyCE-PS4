@@ -13,6 +13,7 @@ which the PS4's x32 guest shares with Android's.
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <sys/types.h>
 
 #include "halo_android_abi.h"
 
@@ -69,6 +70,20 @@ void host_memory_watch_use_hashes(void);
 /* page-granular allocations below 4 GB, zeroed; NULL on failure */
 void *host_low_map(size_t size, int protection);
 void host_low_unmap(void *address, size_t size);
+
+/* ---------- the map cache files kept in memory (host_resident.c)
+
+The game copies each map into a cache file under the save folder, then reads
+it back to load the level; the copy's bytes are kept in memory as they are
+written and the reads served from there. */
+void host_resident_attach(int fd, const char *path, int flags);
+void host_resident_write(int fd, const void *data, size_t size, off_t offset);
+long host_resident_read(int fd, void *buffer, size_t size);
+long host_resident_pread(int fd, void *buffer, size_t size, off_t offset);
+void host_resident_close(int fd);
+void host_resident_dup(int from, int to);
+/* reads the newest cacheNNN.map under folder into memory on a thread */
+void host_resident_preload_newest(const char *folder);
 /* 1 if [address, address + size) was handed out by host_low_map or is one of
 the fixed ranges */
 int host_low_owns(uintptr_t address, size_t size);
