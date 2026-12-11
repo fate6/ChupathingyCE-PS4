@@ -1125,7 +1125,7 @@ void halo_menus_art_register(void const *texture, char const *png)
 	{
 		free(art[index].png);
 		if (art[index].texture)
-#ifdef HALO_BGFX
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
 			menu_art_delete(art[index].texture);
 #else
 			glDeleteTextures(1, &art[index].texture);
@@ -1147,7 +1147,7 @@ void halo_menus_art_forget(void)
 	{
 		free(art[index].png);
 		if (art[index].texture)
-#ifdef HALO_BGFX
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
 			menu_art_delete(art[index].texture);
 #else
 			glDeleteTextures(1, &art[index].texture);
@@ -1233,7 +1233,7 @@ unsigned int menu_art_texture(unsigned long data, unsigned long *levels)
 	/* (display.title_font changed: the title drawn again from its set) */
 	if (art[index].texture && art[index].cyborg != cyborg)
 	{
-#ifdef HALO_BGFX
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
 		menu_art_delete(art[index].texture);
 #else
 		glDeleteTextures(1, &art[index].texture);
