@@ -74,7 +74,6 @@ static boolean loading_picture_usable(
 		}
 		fclose(file);
 	}
-
 	return usable;
 }
 

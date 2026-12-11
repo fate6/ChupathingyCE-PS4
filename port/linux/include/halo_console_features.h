@@ -878,10 +878,11 @@ dedicated server draws nothing */
 #define HALO_DEVELOPER_FLAMES 1
 #endif
 
-/* (the Xbox 360 and the Wii U, whose maps folders often lack loading.tga,
-have Chupathingy's picture to fall back on) */
+/* (the Xbox 360, the Wii U and the PS4, whose maps folders often lack
+loading.tga, have Chupathingy's picture to fall back on: about 230 KB) */
 #if (defined(HALO_CONSOLE) || defined(HALO_SWITCH_CONSOLE) || defined(HALO_XBOX_CONSOLE)) && \
-	!defined(HALO_WIIU_CONSOLE) && !defined(HALO_XBOX360_CONSOLE) && !defined(HALO_CONSOLE_NO_LOADING_PICTURE)
+	!defined(HALO_WIIU_CONSOLE) && !defined(HALO_XBOX360_CONSOLE) && !defined(HALO_PS4) && \
+	!defined(HALO_CONSOLE_NO_LOADING_PICTURE)
 #define HALO_CONSOLE_NO_LOADING_PICTURE 1
 #endif
 
