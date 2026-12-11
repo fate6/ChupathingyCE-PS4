@@ -1073,6 +1073,17 @@ static const struct config_setting config_settings[] =
 		"(Zink on RADV), or \"vulkan\", the game's Vulkan renderer on the same RADV.\n"
 		"If Vulkan cannot start, this start draws with OpenGL ES; the setting stays,\n"
 		"so the next start tries Vulkan again. Read when Chupathingy starts." },
+	{ "debug.vk_validation", _config_boolean, "false", "HALO_VK_VALIDATION", _environment_value, _platform_console_gl,
+		"The Vulkan validation layer, when the build carries it: the renderer's\n"
+		"mistakes in the log. Slow. Read when Chupathingy starts." },
+	{ "debug.vk_present_marker", _config_boolean, "false", "HALO_VK_PRESENT_MARKER", _environment_value,
+		_platform_console_gl,
+		"Draw a red square at the picture's top left and a green one at its top\n"
+		"right in the presented frame: where the picture lands and which way up it\n"
+		"is, for a bug report." },
+	{ "debug.vk_self_test", _config_boolean, "false", "HALO_VK_SELF_TEST", _environment_value, _platform_console_gl,
+		"Compile and run the renderer's shader self-test at start-up, and log what\n"
+		"it made." },
 #endif
 #ifdef HALO_BGFX
 /* (the phone's display.renderer is its own, above: one entry a build) */
