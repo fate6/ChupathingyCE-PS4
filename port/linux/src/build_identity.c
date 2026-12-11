@@ -15,6 +15,7 @@ HALO_BUILD_FLAVOR.
 
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef HALO_VERSION
@@ -83,15 +84,41 @@ static void build_date(char *date, size_t size)
 	snprintf(date, size, "%.4s-%02d-%02d", compiled + 7, month ? (int)(month - months) / 3 + 1 : 0, day);
 }
 
+/* the port's own version: the package's version.txt, which the host passes in the environment
+(HALO_VERSION, HALO_CHANNEL), else the build's defines */
+static char version_text[32], channel_text[16];
+static pthread_once_t version_once = PTHREAD_ONCE_INIT;
+
+static void version_make(void)
+{
+	const char *version = getenv("HALO_VERSION");
+	const char *channel = getenv("HALO_CHANNEL");
+
+	snprintf(version_text, sizeof(version_text), "%s", version && *version ? version : HALO_VERSION);
+	snprintf(channel_text, sizeof(channel_text), "%s", channel && *channel ? channel : HALO_CHANNEL);
+}
+
+static const char *version_of_port(void)
+{
+	pthread_once(&version_once, version_make);
+	return version_text;
+}
+
+static const char *channel_of_port(void)
+{
+	pthread_once(&version_once, version_make);
+	return channel_text;
+}
+
 static void identity_make(void)
 {
 	char date[16];
 
 	build_date(date, sizeof(date));
 	snprintf(identity, sizeof(identity), "%s %s (%s, %s config, commit %s, built %s) %s %s", BUILD_IDENTITY_NAME,
-		HALO_VERSION, HALO_CHANNEL, HALO_BUILD_FLAVOR, HALO_COMMIT, date, BUILD_IDENTITY_PLATFORM,
+		version_of_port(), channel_of_port(), HALO_BUILD_FLAVOR, HALO_COMMIT, date, BUILD_IDENTITY_PLATFORM,
 		BUILD_IDENTITY_ARCHITECTURE);
-	snprintf(user_agent, sizeof(user_agent), "ChupathingyCE/%s (%s %s)", HALO_VERSION, BUILD_IDENTITY_PLATFORM,
+	snprintf(user_agent, sizeof(user_agent), "ChupathingyCE/%s (%s %s)", version_of_port(), BUILD_IDENTITY_PLATFORM,
 		BUILD_IDENTITY_ARCHITECTURE);
 }
 
@@ -109,12 +136,12 @@ const char *build_identity_user_agent(void)
 
 const char *build_identity_version(void)
 {
-	return HALO_VERSION;
+	return version_of_port();
 }
 
 const char *build_identity_channel(void)
 {
-	return HALO_CHANNEL;
+	return channel_of_port();
 }
 
 const char *build_identity_commit(void)
@@ -129,9 +156,9 @@ const char *build_identity_watermark(void)
 	if (!watermark[0])
 	{
 		if (strcmp(HALO_COMMIT, "unknown"))
-			snprintf(watermark, sizeof(watermark), "%s (%.7s)", HALO_VERSION, HALO_COMMIT);
+			snprintf(watermark, sizeof(watermark), "%s (%.7s)", version_of_port(), HALO_COMMIT);
 		else
-			snprintf(watermark, sizeof(watermark), "%s", HALO_VERSION);
+			snprintf(watermark, sizeof(watermark), "%s", version_of_port());
 	}
 	return watermark;
 }

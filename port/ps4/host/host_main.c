@@ -349,6 +349,25 @@ static void time_zone(char *buffer, size_t size)
 
 #define MAIN_STACK_SIZE (16 * 1024 * 1024)
 
+/* the package's version (version.txt, beside the guest image): the menus' watermark and the
+ * build identity say it, in place of the build's own "dev" */
+static int package_version(char *text, size_t size)
+{
+	int fd = open(HOST_PACKAGE_ROOT "/version.txt", O_RDONLY);
+	ssize_t length;
+
+	if (fd < 0)
+		return 0;
+	length = read(fd, text, size - 1);
+	close(fd);
+	if (length <= 0)
+		return 0;
+	while (length > 0 && (text[length - 1] == '\n' || text[length - 1] == '\r' || text[length - 1] == ' '))
+		length--;
+	text[length] = 0;
+	return length > 0;
+}
+
 static void *game_main(void *unused)
 {
 	struct environment environment = { { 0 }, 0 };
@@ -366,6 +385,16 @@ static void *game_main(void *unused)
 	/* 480 lines in the TV's 16:9 shape (d3d8_gl.c), as Android does for its
 	display */
 	environment_set(&environment, "HALO_DISPLAY_WIDTH", "854");
+	{
+		char version[32];
+
+		if (package_version(version, sizeof(version)))
+		{
+			/* (01.04 reads 1.04: the port's own release number) */
+			environment_set(&environment, "HALO_VERSION", version[0] == '0' ? version + 1 : version);
+			environment_set(&environment, "HALO_CHANNEL", "release");
+		}
+	}
 	time_zone(zone, sizeof(zone));
 	environment_set(&environment, "TZ", zone);
 	environment_file(&environment);
