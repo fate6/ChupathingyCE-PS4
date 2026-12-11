@@ -31,6 +31,8 @@ a pipeline (a module made from a file by find is, briefly: it takes fractions of
 #include "host.h"
 #include "host_vk.h"
 
+#include <errno.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "glslang/Include/glslang_c_interface.h"
@@ -790,6 +792,26 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 		}
 		while (pipeline && pipeline->status == PIPELINE_MAKING)
 			pthread_cond_wait(&S.pipeline_done, &S.lock);
+	}
+	else if (pipeline && pipeline->status != PIPELINE_READY && pipeline->status != PIPELINE_FAILED)
+	{
+		/* async, but a short wait first: a pipeline the driver's cache has takes well under a
+		millisecond, so the fade or overlay that needs it is drawn rather than left out for a
+		frame; only a real compile (the first time, a new driver) goes on without the draw */
+		struct timespec deadline;
+
+		clock_gettime(CLOCK_REALTIME, &deadline);
+		deadline.tv_nsec += 3000000;
+		if (deadline.tv_nsec >= 1000000000)
+		{
+			deadline.tv_sec++;
+			deadline.tv_nsec -= 1000000000;
+		}
+		while (pipeline->status == PIPELINE_QUEUED || pipeline->status == PIPELINE_MAKING)
+		{
+			if (pthread_cond_timedwait(&S.pipeline_done, &S.lock, &deadline) == ETIMEDOUT)
+				break;
+		}
 	}
 	if (pipeline && pipeline->status == PIPELINE_READY)
 	{
