@@ -1,3 +1,17 @@
+> ## PS4 port (this branch)
+>
+> This branch is the **PS4 port** of ChupathingyCE: Halo: Combat Evolved rebuilt as x32 code, run
+> by a PS4 host on the console's RADV/Vulkan. It is an unofficial, non-commercial fan project, not
+> affiliated with or endorsed by Microsoft, Halo Studios or Sony Interactive Entertainment, and it
+> ships no game data: you supply your own copy of the game. See [NOTICE](NOTICE).
+>
+> - **What it is, installing it, controls, settings:** [eboot/README.md](eboot/README.md)
+> - **Building it** (guest, eboot, package): [eboot/docs/BUILDING.md](eboot/docs/BUILDING.md)
+> - **PS4 notes** (Sony's Piglet GLES findings): [eboot/docs/PIGLET-NOTES.md](eboot/docs/PIGLET-NOTES.md)
+>
+> The README below is ChupathingyCE's own, for the desktop, Android and console builds this tree
+> comes from.
+
 <p align="center"><img src="docs/icon-160.png" width="120" alt=""></p>
 
 <h1 align="center">Chupathingy</h1>

@@ -1078,8 +1078,8 @@ static const struct config_setting config_settings[] =
 #if defined(HALO_VULKAN) && !defined(HALO_ANDROID) && !defined(HALO_CONSOLE_NATIVE_RENDERER)
 /* the console's Vulkan renderer, over the Vulkan stack linked into the eboot
 (the game's own d3d8_vk.inl and the host backend; no driver to choose) */
-	{ "display.renderer", _config_string, "\"gl\"", "HALO_RENDERER", _environment_value, _platform_console_gl,
-		"What draws the game: \"gl\", the OpenGL ES renderer over the port's Mesa\n"
+	{ "display.renderer", _config_string, "\"vulkan\"", "HALO_RENDERER", _environment_value, _platform_console_gl,
+		"What draws the game: \"vulkan\", the game's Vulkan renderer on the RADV\n"
 		"(Zink on RADV), or \"vulkan\", the game's Vulkan renderer on the same RADV.\n"
 		"If Vulkan cannot start, this start draws with OpenGL ES; the setting stays,\n"
 		"so the next start tries Vulkan again. Read when Chupathingy starts." },

@@ -1,60 +1,67 @@
-# OpenCE PS4: how it works and how to build it
+# Building OpenCE for PS4
 
-## How it works
+The port is one repository: the game (guest), the PS4 host (eboot), the toolchain files and the
+scripts that make a package. This is the fast path; the same steps are what the release packages use.
 
-OpenCE's game data (the maps, the saved games) holds 32-bit pointers, so the game has to run as
-ILP32 code. OpenCE's Android port already does this with AArch64 code in a 64-bit app; this port
-does the same on the PS4's x86-64:
+## Pieces
 
-- **The guest** is the game, OpenCE's platform layer and a small runtime, compiled by clang as
-  **x32** code (64-bit instructions, 32-bit pointers, `x86_64-linux-gnux32`) with musl as its C
-  library, and linked into a static image at 0x88000000, right above the Xbox memory window at
-  0x80000000 (`ninja ps4` in the OpenCE checkout: `tools/ps4_build.py`). The Android port's guest
-  runtime is shared as it is. It's built with OpenCE's profile-guided optimisation profile (clang 22).
-- **The host** is the eboot (`port/ps4/host` in the checkout, [`ps4/CMakeLists.txt`](../ps4/CMakeLists.txt)
-  here): it maps the window and the image below 4 GB (direct memory; the code in executable system
-  flexible memory), runs the game's threads on stacks there, and answers its imports: Linux system
-  calls translated to the PS4's FreeBSD kernel (files, clocks, futexes as condition variables; large
-  writes on a thread of their own), the DualShock 4s (ScePad, one per signed-in user, up to four),
-  sound (sceAudioOut), and OpenGL ES.
-- **OpenGL ES** is Mesa's **Zink** (OpenGL on Vulkan) on the PS4's **RADV** (Crema's GNM Mesa, as the
-  SMW and SSBU ports use), with a small PS4 frontend (`src/gallium/frontends/ps4`) and a Zink
-  swapchain on a headless surface that the PS4 Vulkan window system puts on VideoOut
-  ([`patches/mesa-opence.patch`](../patches/mesa-opence.patch)). Gallium's threaded context and
-  glthread run on the PS4's spare cores. OpenCE's renderer (`d3d8_gl.c`, its OpenGL ES path, as on
-  Android) runs unchanged.
+- **The guest** — the game as x32 code, configured by `configure.py --console-port port/ps4` and
+  built by `ninja ps4` (`port/ps4/build.py`), linked at 0x88000000 with musl.
+- **The eboot** — the PS4 host (`port/ps4/host`), the platform layer, the Vulkan backend
+  (`eboot/port`) and the game's Vulkan renderer, built by CMake (`eboot/ps4/CMakeLists.txt`) with
+  the PacBrew OpenOrbis toolchain, and linked against static Mesa (RADV + Zink) and glslang.
+- **The package** — `eboot/scripts/make-pkg.sh` with the OpenOrbis tools.
 
-## Building
+## Prerequisites
 
-In WSL Ubuntu, with the PS4 toolchain of the SMW/SSBU ports in place (`~/ssbu-build`), and clang 22
-(`clang-22`, `ld.lld-22`, `llvm-ar-22`) for the guest:
+- Ubuntu (WSL is what the port was built on).
+- **OpenOrbis** (PacBrew's PS4 toolchain) at `/opt/pacbrew/ps4/openorbis` with its sysroot, and the
+  PS4 libc sysroot the port uses at `~/opence-build/sysroot`.
+- **clang-22**, `ld.lld-22`, `llvm-ar-22`, `llvm-nm-22` for the x32 guest.
+- `cmake`, `ninja`, `git`, `python3`.
+- **Mesa for the PS4**: RADV over GNM, Zink and the PS4 GL frontend
+  (`src/gallium/frontends/ps4`), built as static libraries. The eboot links them from
+  `MESA_BUILD_DIR`; `eboot/scripts/build-mesa.sh` is the port-era recipe, and the PS4 frontend and
+  swapchain patches are the kit Mesa the port was developed with. `build-chupa.sh` does not build
+  Mesa, it expects `$MESA_BUILD_DIR/src/gallium/frontends/ps4/libps4gl.a` to exist.
 
-```
-scripts/seed-build-tree.sh        # ~/opence-build from SSBU's tree (sysroot, PkgTool), ~/opence -> this repo
-scripts/clone-opence.sh           # OpenCE at patches/BASE.txt, branch ps4 = patches/opence-ps4.patch
-scripts/build-mesa.sh             # Mesa with Zink and the PS4 GL frontend (patches/mesa-opence.patch)
-OPENCE_VERSION=00.04 scripts/build-opence.sh   # the guest image, the eboot, out/OpenCE-v00.04.pkg
-scripts/save-patch.sh "message"   # commit the checkouts and refresh the patches
+## Build
+
+```sh
+git clone https://github.com/fate6/ChupathingyCE-PS4.git
+cd ChupathingyCE-PS4
+OPENCE_VERSION=01.00 bash eboot/scripts/build-chupa.sh
 ```
 
-**The maps:** `build-opence.sh` puts the maps of your own copy in the package (`OPENCE_MAPS`,
-default `/mnt/e/OpenCE-data/Halo - Combat Evolved/maps`; set it empty to leave them out). Such a
-package is yours alone: never share it. Without them, the game reads `/data/OpenCE/maps`.
+A fresh checkout has no `build.ninja`: the script configures the guest itself (it downloads musl and
+SDL3's headers once). The result is `eboot/out/OpenCE-v01.00.pkg`.
 
-**The home screen art:** `scripts/make-art.py` draws the icon and background from the Halo logo in
-your own `ui.map` and a background picture (`art/background.png`, from a capture of your own), or
-falls back to OpenCE's icon. `art/` is ignored by git.
+Useful environment variables:
 
-**Uploading** from Windows (Git Bash): `scripts/upload-to-console.sh out/OpenCE-vXX.YY.pkg`.
+| variable | |
+|---|---|
+| `OPENCE_VERSION` | required; `XX.YY`, the package's version |
+| `OPENCE_MAPS` | a maps folder to put in the package (empty: none; the console's own `/data/OpenCE/maps` is used). A package with your maps is yours alone |
+| `MESA_SRC`, `MESA_BUILD_DIR` | the Mesa tree and its build (default `~/opence-kit-mesa`, `~/opence-kit-mesa-build`) |
+| `OPENCE_EBOOT_BUILD` | the eboot's CMake build directory (default `~/chupa-eboot`) |
+| `OPENCE_EBOOT_ONLY=1` | skip the guest build |
+| `SFO_STYLE`, `PS4_PAID`, `PS4_ATTRIBUTE` | package metadata (the RetroArch SFO for the Piglet probe, NEO's attribute bit, …) |
+| `NO_MODULES=0` | include the toolchain's sample modules in the package (off by default; they are not needed) |
 
-Title ID `OPCE00001`.
+## Home-screen art
 
-## Debugging
+The package needs `sce_sys/icon0.png` and `sce_sys/pic1.png`. With Pillow installed,
+`scripts/make-art.py` draws them from your own `art/background.png` (ignored by git). Without it,
+a pair kept in `scripts/art` is used; a checkout without one gets a plain placeholder
+(`make-placeholder-art.py`, no game art).
 
-- `scripts/crashlog.sh` fetches `crash.log`. Host addresses (the `elf` column, rip − 0x400000)
-  symbolize against `~/opence-build/oelf/vXX.YY.elf`, guest addresses as they are against
-  `vXX.YY.guest.elf`.
-- `/data/OpenCE/env.txt` sets environment variables before anything starts (Mesa options such as
-  `mesa_glthread=false`, `GALLIUM_THREAD=0`, `ZINK_DEBUG=...`).
-- `opence.log` has `hitch: frame N took X ms (c shaders compiled, l programs linked)` for frames of
-  50 ms and more, and `slow: system call N ... took X ms` for system calls of 30 ms and more.
+## Install and debug
+
+Copy the `.pkg` to the console (FTP: `put out/OpenCE-vXX.YY.pkg /data/pkg/`), install it with
+GoldHEN, and start it. Logs are in `/data/OpenCE/opence.log` (the host's) and
+`/data/OpenCE/logs/debug.txt` (the game's). `display.stats_log = true` adds a frame-rate line a
+second. `debug.vk_validation` turns on Vulkan validation when the build carries the layer.
+
+## License
+
+The game tree is GPL-3.0; the PS4 eboot and scripts are AGPL-3.0 (`eboot/LICENSE`). See `NOTICE`.
