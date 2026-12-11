@@ -838,11 +838,10 @@ static unsigned long vk_mirror_ref_bytes, vk_stream_bytes;
 
 static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long size)
 {
-	unsigned long id, offset, whole_size;
-	const void *whole;
+	unsigned long id;
 	int needs_upload;
 
-	if (halo_mirror_range((unsigned long)bytes, size, &id, &offset, &needs_upload, &whole, &whole_size))
+	if (halo_mirror_range((unsigned long)bytes, size, &id, &needs_upload))
 	{
 		struct vk_data_ref ref;
 
@@ -850,13 +849,13 @@ static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long s
 		vk_mirror_ref_bytes += size;
 		if (needs_upload)
 		{
-			vk_mirror_put((uint32_t)id, whole, whole_size);
-			halo_mirror_uploaded(id);
+			vk_mirror_put((uint32_t)id, bytes, size);
+			halo_mirror_uploaded((unsigned long)bytes, size, id);
 			vk_mirror_upload_count++;
-			vk_mirror_upload_bytes += whole_size;
+			vk_mirror_upload_bytes += size;
 		}
 		ref.id = VK_DATA_MIRROR | (uint32_t)id;
-		ref.offset = (uint32_t)offset;
+		ref.offset = 0;
 		return ref;
 	}
 	vk_stream_refs++;
@@ -1139,7 +1138,9 @@ static BOOL vertex_input_make(struct vk_command_draw *draw, unsigned long first,
 		}
 		else
 		{
-			draw->vertex_buffers[binding] = buffer_ref(base, bytes);
+			draw->vertex_buffers[binding] =
+				d3d8_dynamic_vertex_data(device.streams[stream].data + first * stride) ?
+				data_ref(vk_data_put(base, bytes)) : buffer_ref(base, bytes);
 			state->bindings[binding].stride = (uint32_t)stride;
 			for (index = 0; index < declaration->element_count; index++)
 			{
@@ -1578,7 +1579,9 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 		}
 		record.indexed = 1;
 		at = vk_cycles();
-		record.index_data = buffer_ref((const unsigned char *)indices, index_count * sizeof(WORD));
+		record.index_data = d3d8_dynamic_index_data((unsigned long)indices) ?
+			data_ref(vk_data_put(indices, index_count * sizeof(WORD))) :
+			buffer_ref((const unsigned char *)indices, index_count * sizeof(WORD));
 		vk_index_cycles += vk_cycles() - at;
 		record.vertex_offset = index_data ? -(int32_t)minimum : 0;
 		record.count = (uint32_t)index_count;
@@ -1785,10 +1788,9 @@ static void vk_present(void)
 					100.0 * indices / encode, 100.0 * vertices / encode, 100.0 * uniforms / encode,
 					100.0 * write / encode);
 			}
-			platform_log("vk mirror: %lu refs (%lu KB), %lu streamed (%lu KB); %lu uploads (%lu KB); "
-				"%lu buffers, %lu disabled", vk_mirror_refs, vk_mirror_ref_bytes / 1024,
-				vk_stream_refs, vk_stream_bytes / 1024, vk_mirror_upload_count,
-				vk_mirror_upload_bytes / 1024, halo_mirror_count(), halo_mirror_disabled());
+			platform_log("vk mirror: %lu refs (%lu KB), %lu streamed (%lu KB); %lu uploads (%lu KB)",
+				vk_mirror_refs, vk_mirror_ref_bytes / 1024, vk_stream_refs, vk_stream_bytes / 1024,
+				vk_mirror_upload_count, vk_mirror_upload_bytes / 1024);
 		}
 		vk_timing_frames = 0;
 		vk_encode_cycles = vk_handover_cycles = vk_frame_cycles = 0;

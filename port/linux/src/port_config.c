@@ -22,6 +22,7 @@ it did before the console had the file.
 
 #include "platform.h"
 #include "port_config.h"
+#include "d3d8_mirror.h"
 #include "halo_port_limits.h"
 #include "halo_console_features.h" /* HALO_DELTA_PEER_IDENTITY */
 #include "halo_port_features.h" /* HALO_PORT_MODERN_LIGHTING */
@@ -8141,6 +8142,8 @@ void config_tuning_log(const char *where)
 
 	config_tuning_summary(summary, sizeof(summary));
 	platform_log("tuning: at=%s %s", where, summary);
+	if (!strcmp(where, "map"))
+		halo_mirror_new_map();
 #else
 	(void)where;
 #endif

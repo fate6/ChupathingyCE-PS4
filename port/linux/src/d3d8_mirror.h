@@ -1,35 +1,30 @@
 /*
 D3D8_MIRROR.H
 
-The renderers' copy of the game's static vertex and index buffers. A buffer
-the game creates without D3DUSAGE_DYNAMIC is written before its first draw
-and then never changes; the Vulkan renderer copies it to the host once and
-draws from there, instead of copying it into the command stream at every
-draw. The registry (d3d8_resources.c) knows which buffers those are, where
-they are, and whether a write after the copy has made it stale.
+The renderer's copy of the game's static vertex and index data. The map's
+geometry and the models' vertices live in the contiguous window, written
+before their first draw and then never changed; the Vulkan renderer copies a
+range of them to the host once and draws from there, instead of copying it
+into the command stream at every draw. The cache here (d3d8_resources.c)
+knows which ranges have been copied; a map's start empties it. Ranges in the
+game's dynamic buffers are never offered: those are rewritten every frame.
 */
 
 #ifndef __D3D8_MIRROR_H
 #define __D3D8_MIRROR_H
 
-/* the static buffer that holds all of [address, address + size), as its
-mirror id, the byte offset in it, and - when the buffer has not been sent
-yet - the whole buffer to send (whole, whole_size); 0 if the range must be
-streamed */
-int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, unsigned long *offset,
-	int *needs_upload, const void **whole, unsigned long *whole_size);
-/* the whole buffer of id has been sent */
-void halo_mirror_uploaded(unsigned long id);
-/* a write to the buffer at base: a copy already sent is stale, so draws
-stream it from now on (a buffer not sent yet takes the new bytes when it
-is sent) */
-void halo_mirror_written(unsigned long base);
-/* the buffer at base is gone (its mirror id is not reused) */
-void halo_mirror_forget(unsigned long base);
+/* [address, address + size) as a mirror range: its id, and whether the
+caller must send its bytes first (halo_mirror_uploaded after); 0 if it must
+be streamed */
+int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, int *needs_upload);
+/* the bytes of a range that asked for an upload have been sent */
+void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned long id);
+/* a map's geometry is new: forget every range (the host's copies stay, as
+their ids are never reused) */
+void halo_mirror_new_map(void);
 
-/* (diagnostic) the static buffers registered, and the ones a write has taken
-out of the mirror */
-unsigned long halo_mirror_count(void);
-unsigned long halo_mirror_disabled(void);
+/* whether an address is in an index buffer the game made as dynamic
+(D3DUSAGE_DYNAMIC: rewritten every frame; d3d8_resources.c) */
+int d3d8_dynamic_index_data(unsigned long address);
 
 #endif

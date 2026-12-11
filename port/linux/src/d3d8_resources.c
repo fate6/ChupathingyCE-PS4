@@ -33,141 +33,78 @@ static void *allocate_resource_memory(unsigned long size)
 }
 
 
-/* ---------- the static buffers' mirror (d3d8_mirror.h) */
+/* ---------- the mirror's cache of static ranges (d3d8_mirror.h) */
 
-struct mirror_buffer
+#define MIRROR_RANGE_SLOTS 16384
+
+struct mirror_range
 {
-	unsigned long base, size, id;
-	unsigned char uploaded, enabled;
+	unsigned long address, size, id;
 };
 
-static struct mirror_buffer *mirror_buffers;
-static unsigned mirror_buffer_count, mirror_buffer_capacity;
+static struct mirror_range mirror_ranges[MIRROR_RANGE_SLOTS];
 static unsigned long mirror_next_id = 1;
-static unsigned long mirror_disabled_count;
 
-static void mirror_insert(unsigned long base, unsigned long size)
+static unsigned mirror_range_slot(unsigned long address, unsigned long size)
 {
-	unsigned index;
-
-	if (mirror_buffer_count == mirror_buffer_capacity)
-	{
-		unsigned capacity = mirror_buffer_capacity ? mirror_buffer_capacity * 2 : 64;
-		struct mirror_buffer *buffers = realloc(mirror_buffers, sizeof(*buffers) * capacity);
-
-		if (!buffers)
-			return;
-		mirror_buffers = buffers;
-		mirror_buffer_capacity = capacity;
-	}
-	for (index = 0; index < mirror_buffer_count && mirror_buffers[index].base < base; index++)
-		;
-	memmove(&mirror_buffers[index + 1], &mirror_buffers[index],
-		sizeof(*mirror_buffers) * (mirror_buffer_count - index));
-	mirror_buffers[index].base = base;
-	mirror_buffers[index].size = size;
-	mirror_buffers[index].id = mirror_next_id++;
-	mirror_buffers[index].uploaded = 0;
-	mirror_buffers[index].enabled = 1;
-	mirror_buffer_count++;
+	return (unsigned)(((address >> 4) ^ (size * 2654435761UL)) & (MIRROR_RANGE_SLOTS - 1));
 }
 
-static struct mirror_buffer *mirror_find(unsigned long base)
-{
-	unsigned low = 0, high = mirror_buffer_count;
-
-	while (low < high)
-	{
-		unsigned middle = (low + high) / 2;
-
-		if (mirror_buffers[middle].base <= base)
-			low = middle + 1;
-		else
-			high = middle;
-	}
-	if (!low)
-		return NULL;
-	low--;
-	return base < mirror_buffers[low].base + mirror_buffers[low].size ? &mirror_buffers[low] : NULL;
-}
-
-int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, unsigned long *offset,
-	int *needs_upload, const void **whole, unsigned long *whole_size)
+int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, int *needs_upload)
 {
 	static unsigned said;
-	struct mirror_buffer *buffer = mirror_find(address);
+	unsigned slot = mirror_range_slot(address, size), index;
 
-	if (said++ < 20)
-		platform_log("mirror: range %lx+%lx %s (buffers %u, disabled %lu)", address, size,
-			buffer ? (buffer->enabled ? "found" : "disabled") : "none", mirror_buffer_count, mirror_disabled_count);
-
-	if (!buffer || !buffer->enabled || !size || address + size < address ||
-		address + size > buffer->base + buffer->size)
+	if (!size)
 		return 0;
-	*id = buffer->id;
-	*offset = address - buffer->base;
-	*needs_upload = !buffer->uploaded;
-	*whole = (const void *)buffer->base;
-	*whole_size = buffer->size;
-	return 1;
+	for (index = 0; index < MIRROR_RANGE_SLOTS; index++)
+	{
+		struct mirror_range *range = &mirror_ranges[(slot + index) & (MIRROR_RANGE_SLOTS - 1)];
+
+		if (!range->size)
+		{
+			*id = mirror_next_id++;
+			*needs_upload = 1;
+			if (said++ < 20)
+				platform_log("mirror: range %lx+%lx new (id %lu)", address, size, *id);
+			return 1;
+		}
+		if (range->address == address && range->size == size)
+		{
+			*id = range->id;
+			*needs_upload = 0;
+			if (said++ < 20)
+				platform_log("mirror: range %lx+%lx cached (id %lu)", address, size, *id);
+			return 1;
+		}
+	}
+	if (said++ < 20)
+		platform_log("mirror: range %lx+%lx full, streamed", address, size);
+	return 0;
 }
 
-void halo_mirror_uploaded(unsigned long id)
+void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned long id)
 {
-	unsigned index;
+	unsigned slot = mirror_range_slot(address, size), index;
 
-	for (index = 0; index < mirror_buffer_count; index++)
+	for (index = 0; index < MIRROR_RANGE_SLOTS; index++)
 	{
-		if (mirror_buffers[index].id == id)
+		struct mirror_range *range = &mirror_ranges[(slot + index) & (MIRROR_RANGE_SLOTS - 1)];
+
+		if (!range->size)
 		{
-			mirror_buffers[index].uploaded = 1;
+			range->address = address;
+			range->size = size;
+			range->id = id;
 			return;
 		}
 	}
 }
 
-void halo_mirror_written(unsigned long base)
+void halo_mirror_new_map(void)
 {
-	struct mirror_buffer *buffer = mirror_find(base);
-
-	if (buffer && buffer->uploaded)
-	{
-		buffer->enabled = 0;
-		mirror_disabled_count++;
-	}
+	memset(mirror_ranges, 0, sizeof(mirror_ranges));
 }
-
-unsigned long halo_mirror_count(void)
-{
-	return mirror_buffer_count;
-}
-
-unsigned long halo_mirror_disabled(void)
-{
-	return mirror_disabled_count;
-}
-
-void halo_mirror_forget(unsigned long base)
-{
-	unsigned low = 0, high = mirror_buffer_count;
-
-	while (low < high)
-	{
-		unsigned middle = (low + high) / 2;
-
-		if (mirror_buffers[middle].base < base)
-			low = middle + 1;
-		else
-			high = middle;
-	}
-	if (low < mirror_buffer_count && mirror_buffers[low].base == base)
-	{
-		memmove(&mirror_buffers[low], &mirror_buffers[low + 1],
-			sizeof(*mirror_buffers) * (mirror_buffer_count - low - 1));
-		mirror_buffer_count--;
-	}
-}
-
 
 static unsigned long floor_log2_unsigned(unsigned long value)
 {
@@ -252,6 +189,8 @@ void WINAPI D3DResource_Register(D3DResource *resource, void *base)
 static void vertex_buffer_rename_forget(const D3DVertexBuffer *buffer);
 #endif
 static void dynamic_vertex_buffer_forget(const D3DVertexBuffer *buffer);
+static void dynamic_index_buffer_note(const D3DIndexBuffer *buffer, unsigned long length);
+static void dynamic_index_buffer_forget(const D3DIndexBuffer *buffer);
 
 ULONG WINAPI D3DResource_Release(D3DResource *resource)
 {
@@ -271,12 +210,9 @@ ULONG WINAPI D3DResource_Release(D3DResource *resource)
 			vertex_buffer_rename_forget((const D3DVertexBuffer *)resource);
 #endif
 		if ((fields[0] & D3DCOMMON_TYPE_MASK) == D3DCOMMON_TYPE_VERTEXBUFFER)
-		{
 			dynamic_vertex_buffer_forget((const D3DVertexBuffer *)resource);
-			halo_mirror_forget((unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(fields[1]));
-		}
 		else if ((fields[0] & D3DCOMMON_TYPE_MASK) == D3DCOMMON_TYPE_INDEXBUFFER)
-			halo_mirror_forget((unsigned long)xbox_pointer(fields[1]));
+			dynamic_index_buffer_forget((const D3DIndexBuffer *)resource);
 		if ((fields[0] & D3DCOMMON_TYPE_MASK) == D3DCOMMON_TYPE_INDEXBUFFER)
 #ifdef HALO_64BIT
 			platform_contiguous_free(xbox_pointer(fields[1]));
@@ -755,6 +691,65 @@ static void dynamic_vertex_buffer_forget(const D3DVertexBuffer *buffer)
 	}
 }
 
+/* the index buffers the game made as dynamic (D3DUSAGE_DYNAMIC: the HUD's,
+the menus', the particles', rewritten every frame): their storage, so a
+renderer streams their draws and the mirror leaves them alone */
+#define DYNAMIC_INDEX_BUFFERS 16
+
+static struct
+{
+	const D3DIndexBuffer *buffer;
+	unsigned long data, length;
+} dynamic_index_buffers[DYNAMIC_INDEX_BUFFERS];
+
+int d3d8_dynamic_index_data(unsigned long address)
+{
+	int index;
+
+	for (index = 0; index < DYNAMIC_INDEX_BUFFERS; index++)
+	{
+		if (dynamic_index_buffers[index].buffer && address >= dynamic_index_buffers[index].data &&
+			address - dynamic_index_buffers[index].data < dynamic_index_buffers[index].length)
+			return TRUE;
+	}
+	return FALSE;
+}
+
+static void dynamic_index_buffer_note(const D3DIndexBuffer *buffer, unsigned long length)
+{
+	int index;
+
+	for (index = 0; index < DYNAMIC_INDEX_BUFFERS; index++)
+	{
+		if (!dynamic_index_buffers[index].buffer)
+		{
+			dynamic_index_buffers[index].buffer = buffer;
+			dynamic_index_buffers[index].data = buffer->Data;
+			dynamic_index_buffers[index].length = length;
+			return;
+		}
+	}
+	{
+		static BOOL said;
+
+		if (!said)
+			platform_log("Direct3D: more than %d dynamic index buffers; the rest are drawn as any other",
+				DYNAMIC_INDEX_BUFFERS);
+		said = TRUE;
+	}
+}
+
+static void dynamic_index_buffer_forget(const D3DIndexBuffer *buffer)
+{
+	int index;
+
+	for (index = 0; index < DYNAMIC_INDEX_BUFFERS; index++)
+	{
+		if (dynamic_index_buffers[index].buffer == buffer)
+			memset(&dynamic_index_buffers[index], 0, sizeof(dynamic_index_buffers[index]));
+	}
+}
+
 HRESULT WINAPI D3DDevice_CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, D3DPOOL pool, D3DVertexBuffer **result)
 {
 #ifdef HALO_64BIT
@@ -782,8 +777,6 @@ HRESULT WINAPI D3DDevice_CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf,
 	buffer->Data = PLATFORM_VIRTUAL_TO_PHYSICAL(memory);
 	if (usage & D3DUSAGE_DYNAMIC)
 		dynamic_vertex_buffer_note(buffer, length);
-	else
-		mirror_insert((unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(buffer->Data), length);
 	*result = buffer;
 	return S_OK;
 }
@@ -812,8 +805,6 @@ void WINAPI D3DVertexBuffer_Lock(D3DVertexBuffer *buffer, UINT offset, UINT size
 	(void)flags;
 #endif
 	*data = buffer->Data ? (BYTE *)resource_data(buffer->Data) + offset : NULL;
-	if (*data && !(flags & D3DLOCK_READONLY))
-		halo_mirror_written((unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(buffer->Data));
 #ifdef HALO_CONSOLE_NO_WRITE_WATCH
 	/* as lock_level: the vertex mirror (d3d8_gl.c) cannot see the write
 	coming, so the lock says it (the detail objects - grass - rebuild their
@@ -869,8 +860,8 @@ HRESULT WINAPI D3DDevice_CreateIndexBuffer(UINT length, DWORD usage, D3DFORMAT f
 #else
 	buffer->Data = (DWORD)memory;
 #endif
-	if (!(usage & D3DUSAGE_DYNAMIC))
-		mirror_insert((unsigned long)xbox_pointer(buffer->Data), length);
+	if (usage & D3DUSAGE_DYNAMIC)
+		dynamic_index_buffer_note(buffer, length ? length : 1);
 	*result = buffer;
 	return S_OK;
 }
@@ -895,7 +886,6 @@ void d3d8_index_buffer_locked(D3DIndexBuffer *buffer, UINT offset, UINT size)
 	}
 	if (size)
 		memory_watch_prepare_write(data + offset, size);
-	halo_mirror_written((unsigned long)xbox_pointer(buffer->Data));
 }
 #endif
 
