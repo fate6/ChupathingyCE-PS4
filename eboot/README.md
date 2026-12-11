@@ -22,7 +22,7 @@ PS4 host that answers its system calls, pads, sound and video. It is not an emul
 
 ## Requirements
 
-- A PS4 with GoldHEN (tested on a PS4 Pro, firmware 13.52).
+- A PS4 with GoldHEN (tested on a PS4 Pro, firmware 9.00).
 - Your own copy of Halo: Combat Evolved (its `maps/` folder).
 - A way to copy files: USB, or FTP to GoldHEN's server.
 

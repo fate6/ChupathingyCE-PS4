@@ -62,7 +62,7 @@ what the Super Mario 64 PS4 port uses (US: `UP0001-CUSA64001`):
 
 and PAID `0x3100000000000002` (RetroArch's, as used by love-ps4) in the fake SELF header, e.g. with
 OpenOrbis `create-fself --paid 0x3100000000000002`. With that, `eglGetDisplay` works and
-`eglInitialize` returns EGL 1.4 on this console (FW 13.52). The browser's PAID
+`eglInitialize` returns EGL 1.4 on this console (FW 9.00). The browser's PAID
 `0x3800000000000035` got past `eglGetDisplay` in flat_z's writeup but then failed at
 `eglCreateContext` with a compositor out-of-memory, so prefer the RetroArch values.
 
@@ -110,7 +110,7 @@ eglMakeCurrent(display, surface, surface, context);
 The EGL window is a plain `{uint32_t id, width, height, padding}`; `EGLNativeWindowType` is either
 that struct or `void *` depending on which EGL headers win the include order, so pass its address.
 
-## What the probe measured on FW 13.52 (PS4 Pro)
+## What the probe measured on FW 9.00 (PS4 Pro)
 
 ```
 GL_VERSION   OpenGL ES 2.0 Piglet

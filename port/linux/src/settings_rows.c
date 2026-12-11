@@ -295,13 +295,21 @@ static const char *const anti_aliasing_names[] = { "OFF", "FXAA", "SMAA", "SSAA 
 
 static const struct settings_row settings_rows[] =
 {
+	/* (the desktop's window: a console has the one screen)
+	 * vs. the Resolution row below, which on a console is display.resolution_limit */
+#if !defined(HALO_PS4)
 	{ _in_display, "DISPLAY MODE", "display.mode", _kind_words, NULL, NULL, 0, 1 },
-#ifdef HALO_LAUNCHER
+#endif
+#if defined(HALO_LAUNCHER) && !defined(HALO_PS4)
 	{ _in_display, "RESOLUTION", "display.resolution", _kind_resolutions, NULL, NULL, 0, 1 },
 	{ _in_display, "WINDOW SIZE", "display.window_size", _kind_window_sizes, NULL, NULL, 0, 1 },
 #endif
 	{ _in_display, "V-SYNC", "display.vsync", _kind_vsync, NULL, NULL, 0, 1 },
+	/* (a desktop monitor's VRR; the console's display is the TV's mode)
+	 * */
+#if !defined(HALO_PS4)
 	{ _in_display, "VARIABLE REFRESH", "display.vrr", _kind_words, NULL, NULL, 0, 1 },
+#endif
 	{ _in_display, "ANTI-ALIASING", "display.anti_aliasing", _kind_choices, anti_aliasing_choices,
 	  anti_aliasing_names, 0, 0 },
 	/* (a restart only for HDR DISPLAY: settings_row_restart) */

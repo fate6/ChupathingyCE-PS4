@@ -172,7 +172,11 @@ static char const *const video_main[] =
 {
 	"display.mode", "display.resolution", "display.window_size", "display.resolution_limit", "display.vsync",
 	"display.vrr", "display.max_fps", "display.anti_aliasing", "display.preset", "display.lighting",
-	">view", ">advanced", ">interface", ">hdr", ">lighting", NULL
+	">view", ">advanced", ">interface",
+#if !defined(HALO_PS4)
+	">hdr",
+#endif
+	">lighting", NULL
 };
 static char const *const video_view[] =
 {
@@ -210,7 +214,10 @@ static struct screen_page const video_pages[] =
 	{ "view", "VIEW", "The field of view, the weapon and the reticle.", video_view },
 	{ "advanced", "ADVANCED", "Shadows, lighting and detail.", video_advanced },
 	{ "interface", "INTERFACE", "The menus, text, buttons, HUD and scoreboard.", video_interface },
+#if !defined(HALO_PS4)
+	/* (the PS4's display can do HDR; the port does not draw it yet, so the page waits) */
 	{ "hdr", "HDR SETUP", "HDR, the HDR display, tone mapping and brightness.", video_hdr },
+#endif
 	{ "lighting", "MODERN LIGHTING", "Ray tracing and glow. Off looks like the Xbox.", video_lighting },
 };
 
