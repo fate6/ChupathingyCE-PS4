@@ -65,11 +65,31 @@ host reads them during the call and nothing later. */
 static uint32_t vk_stream[STREAM_SIZE / 4];
 static unsigned long stream_used;
 
+/* (diagnostic: how much of a frame's cycles the draw encoder and the
+hand-over take, told once a second when display.stats_log is on; rdtsc on
+x86, nothing elsewhere) */
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+static inline unsigned long long vk_cycles(void)
+{
+	unsigned lo, hi;
+
+	__asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+	return ((unsigned long long)hi << 32) | lo;
+}
+#else
+static inline unsigned long long vk_cycles(void) { return 0; }
+#endif
+static unsigned long long vk_encode_cycles, vk_handover_cycles, vk_frame_cycles, vk_frame_cycles_at;
+static unsigned long vk_encode_draws, vk_timing_frames;
+
 static void stream_flush(void)
 {
+	unsigned long long at = vk_cycles();
+
 	if (stream_used)
 		host_vk_submit(vk_stream, (uint32_t)stream_used);
 	stream_used = 0;
+	vk_handover_cycles += vk_cycles() - at;
 }
 
 /* room for a command of size bytes, its header filled in (vk_device.h) */
@@ -1403,7 +1423,7 @@ static void textures_make(struct vk_command_draw *draw, struct nv2a_pixel_shader
 
 /* a draw: prepare_draw and the draw calls of d3d8_gl.c, as one VK_COMMAND_DRAW. index_data is the game's indices (NULL for
 a draw of consecutive vertices from start); immediate is End's draw of the vertices of Begin. */
-static void draw_make(D3DPRIMITIVETYPE type, unsigned long count, BOOL immediate, const WORD *index_data, unsigned long start)
+static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL immediate, const WORD *index_data, unsigned long start)
 {
 	struct vk_command_draw record;
 	struct nv2a_pixel_shader_key key;
@@ -1518,6 +1538,16 @@ static void draw_make(D3DPRIMITIVETYPE type, unsigned long count, BOOL immediate
 		vk_stats.draws++;
 }
 
+/* (the wrapper's diagnostic: what encoding one draw costs) */
+static void draw_make(D3DPRIMITIVETYPE type, unsigned long count, BOOL immediate, const WORD *index_data, unsigned long start)
+{
+	unsigned long long at = vk_cycles();
+
+	draw_make_inner(type, count, immediate, index_data, start);
+	vk_encode_cycles += vk_cycles() - at;
+	vk_encode_draws++;
+}
+
 static void vk_draw_vertices(D3DPRIMITIVETYPE type, unsigned long start, unsigned long count)
 {
 	if (count)
@@ -1626,6 +1656,16 @@ static void vk_present(void)
 
 	if (!vk.ready)
 		return;
+	{
+		unsigned long long at = vk_cycles();
+
+		if (vk_frame_cycles_at)
+		{
+			vk_frame_cycles += at - vk_frame_cycles_at;
+			vk_timing_frames++;
+		}
+		vk_frame_cycles_at = at;
+	}
 	/* (V-Sync and tuning.present_mode as every renderer reads them: the
 	swapchain's present mode follows, host_vk_present.c) */
 #ifdef HALO_X32_GUEST
@@ -1653,6 +1693,22 @@ static void vk_present(void)
 	vk_textures_frame();
 	vk.frame++;
 	vk_stats.presents++;
+	if (vk_timing_frames >= 60)
+	{
+		if (vk_frame_cycles && config_boolean("display.stats_log"))
+		{
+			double frame = (double)vk_frame_cycles;
+			double encode = (double)vk_encode_cycles;
+			double handover = (double)vk_handover_cycles;
+
+			platform_log("vk timing: encode %.1f%%, hand-over %.1f%%, other %.1f%% of the frame (%lu draws)",
+				100.0 * encode / frame, 100.0 * handover / frame,
+				100.0 - 100.0 * (encode + handover) / frame, vk_encode_draws);
+		}
+		vk_timing_frames = 0;
+		vk_encode_cycles = vk_handover_cycles = vk_frame_cycles = 0;
+		vk_encode_draws = 0;
+	}
 	/* the start got as far as drawing: the driver's start note goes (vk_initialize) */
 	if (vk.frame == 30)
 		platform_vk_driver_note_clear();

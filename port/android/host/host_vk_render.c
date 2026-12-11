@@ -32,6 +32,13 @@ int host_vk_async_pipelines;
 
 #define B host_vkb
 
+/* what a frame costs, for the timing line log_statistics writes: the
+guest's work, the hand-overs and the present, wall time in nanoseconds over
+the last 60 frames */
+static uint64_t timing_submit_ns, timing_present_ns, timing_frame_ns;
+static uint64_t timing_last_present_ns;
+static unsigned timing_frame_count;
+
 #define X(name) PFN_##name name;
 HOST_VK_DEVICE_FUNCTIONS(X)
 #undef X
@@ -1172,12 +1179,24 @@ static void log_statistics(void)
 		if (services[0] && lines++ % 10 == 0)
 			host_logf(HOST_LOG_INFO, "vk: services: %s", services);
 	}
+	if (timing_frame_count)
+	{
+		double frame = (double)timing_frame_ns / 1e6 / (double)timing_frame_count;
+		double submit = (double)timing_submit_ns / 1e6 / (double)(c->frames ? c->frames : 1);
+		double present = (double)timing_present_ns / 1e6 / (double)(c->frames ? c->frames : 1);
+
+		host_logf(HOST_LOG_INFO, "vk: timing: frame %.1f ms; guest %.1f, hand-over %.1f (present %.1f, commands %.1f); "
+			"%u draws a frame", frame, frame - submit, submit, present, submit - present,
+			c->draws_made / (c->frames ? c->frames : 1));
+	}
 	c->draws_ready = c->draws_skipped_shader = c->draws_skipped_pipeline = 0;
 	c->draws_made = c->draws_skipped_target = c->draws_skipped_data = c->draws_skipped_other = c->draws_texture_missing = 0;
 	c->textures_skipped = c->texture_bytes = 0;
 	c->frames = c->hand_overs = c->targets = c->clears = c->presents = c->clears_drawn = c->clears_attachments = 0;
 	c->target_changes = 0;
 	c->data_records = c->data_bytes = 0;
+	timing_submit_ns = timing_present_ns = timing_frame_ns = 0;
+	timing_frame_count = 0;
 }
 
 static void backend_unavailable(const char *format, ...) __attribute__((format(printf, 1, 2)));
@@ -1218,6 +1237,7 @@ static void present_unsubmitted(uint32_t image)
 static void command_present(const struct vk_command_present *command)
 {
 	VkCommandBuffer cmd = host_vk_frame_command();
+	uint64_t timing_begin = now_ns();
 	struct host_vk_target *back_buffer = NULL;
 	uint32_t image = UINT32_MAX;
 
@@ -1242,6 +1262,13 @@ static void command_present(const struct vk_command_present *command)
 	host_vk_services_tick();
 	B.frame = (B.frame + 1) % HOST_VK_FRAMES;
 	B.counts.presents++;
+	timing_present_ns += now_ns() - timing_begin;
+	if (timing_last_present_ns)
+	{
+		timing_frame_ns += timing_begin - timing_last_present_ns;
+		timing_frame_count++;
+	}
+	timing_last_present_ns = timing_begin;
 	if (++B.counts.frames == 60)
 		log_statistics();
 }
@@ -1562,14 +1589,17 @@ void host_vk_submit(const void *commands, uint32_t size)
 	const unsigned char *at = (const unsigned char *)commands;
 	const unsigned char *end = at + size;
 	static int said_unknown;
+	uint64_t timing_begin;
 
 	if (!host_vk.instance)
 		return;
 	pthread_mutex_lock(&B.lock);
+	timing_begin = now_ns();
 	if (B.state == 0)
 		device_create();
 	if (B.state != 1 || B.dead)
 	{
+		timing_submit_ns += now_ns() - timing_begin;
 		pthread_mutex_unlock(&B.lock);
 		return;
 	}
@@ -1652,6 +1682,7 @@ void host_vk_submit(const void *commands, uint32_t size)
 		at += header->size;
 	}
 	pthread_mutex_unlock(&B.lock);
+	timing_submit_ns += now_ns() - timing_begin;
 }
 
 static void __attribute__((constructor)) backend_lock_init(void)
