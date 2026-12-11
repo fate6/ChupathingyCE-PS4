@@ -1,0 +1,1330 @@
+From 180feefbf626fee0c055c8a5fd08611891a3d16b Mon Sep 17 00:00:00 2001
+From: ShiroKlein <ihaideezi@gmail.com>
+Date: Wed, 21 Oct 2026 08:41:54 +0300
+Subject: [PATCH 01/10] PS4: Zink for OpenGL - the app's Vulkan entry, a
+ headless kopper surface, the PS4 frontend (src/gallium/frontends/ps4),
+ hud_cpu without kern.cp_time
+
+---
+ meson.options                          |   7 +
+ src/gallium/auxiliary/hud/hud_cpu.c    |   4 +-
+ src/gallium/drivers/zink/zink_kopper.c |  20 +-
+ src/gallium/drivers/zink/zink_kopper.h |   5 +-
+ src/gallium/drivers/zink/zink_screen.c |  12 +
+ src/gallium/frontends/ps4/meson.build  |  16 ++
+ src/gallium/frontends/ps4/ps4_gl.c     | 314 +++++++++++++++++++++++++
+ src/gallium/frontends/ps4/ps4_gl.h     |  66 ++++++
+ src/gallium/meson.build                |   3 +
+ 9 files changed, 443 insertions(+), 4 deletions(-)
+ create mode 100644 src/gallium/frontends/ps4/meson.build
+ create mode 100644 src/gallium/frontends/ps4/ps4_gl.c
+ create mode 100644 src/gallium/frontends/ps4/ps4_gl.h
+
+diff --git a/meson.options b/meson.options
+index 9a132f8..c65e363 100644
+--- a/meson.options
++++ b/meson.options
+@@ -865,3 +865,10 @@ option(
+   type : 'feature',
+   description : 'Use SPIRV-Tools for dumping SPIR-V for debugging purposes (required by CLC)'
+ )
++
++option(
++  'ps4-gl',
++  type : 'boolean',
++  value : false,
++  description : 'PS4: the OpenGL frontend for Zink (src/gallium/frontends/ps4)'
++)
+diff --git a/src/gallium/auxiliary/hud/hud_cpu.c b/src/gallium/auxiliary/hud/hud_cpu.c
+index ce66a03..742d327 100644
+--- a/src/gallium/auxiliary/hud/hud_cpu.c
++++ b/src/gallium/auxiliary/hud/hud_cpu.c
+@@ -38,7 +38,7 @@
+ #if DETECT_OS_WINDOWS
+ #include <windows.h>
+ #endif
+-#if DETECT_OS_BSD
++#if DETECT_OS_BSD && !defined(__PS4__) /* PS4: no kern.cp_time */
+ #include <sys/types.h>
+ #include <sys/sysctl.h>
+ #if DETECT_OS_NETBSD || DETECT_OS_OPENBSD
+@@ -95,7 +95,7 @@ get_cpu_stats(unsigned cpu_index, uint64_t *busy_time, uint64_t *total_time)
+    return true;
+ }
+ 
+-#elif DETECT_OS_BSD
++#elif DETECT_OS_BSD && !defined(__PS4__)
+ 
+ static bool
+ get_cpu_stats(unsigned cpu_index, uint64_t *busy_time, uint64_t *total_time)
+diff --git a/src/gallium/drivers/zink/zink_kopper.c b/src/gallium/drivers/zink/zink_kopper.c
+index 4ab5839..8631cbc 100644
+--- a/src/gallium/drivers/zink/zink_kopper.c
++++ b/src/gallium/drivers/zink/zink_kopper.c
+@@ -80,6 +80,9 @@ init_dt_type(struct kopper_displaytarget *cdt)
+       cdt->type = KOPPER_WIN32;
+       break;
+ #endif
++   case VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT:
++      cdt->type = KOPPER_HEADLESS;
++      break;
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -119,6 +122,13 @@ kopper_CreateSurface(struct zink_screen *screen, struct kopper_displaytarget *cd
+       break;
+    }
+ #endif
++   case VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT: {
++      VkHeadlessSurfaceCreateInfoEXT headless = {
++         VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT, NULL, 0
++      };
++      error = VKSCR(CreateHeadlessSurfaceEXT)(screen->instance, &headless, NULL, &surface);
++      break;
++   }
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -235,6 +245,9 @@ find_dt_entry(struct zink_screen *screen, const struct kopper_displaytarget *cdt
+       break;
+    }
+ #endif
++   case KOPPER_HEADLESS:
++      he = _mesa_hash_table_search(&screen->dts, (void *)cdt->info.bos.padding[2]);
++      break;
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -313,6 +326,7 @@ kopper_CreateSwapchain(struct zink_screen *screen, struct kopper_displaytarget *
+    switch (cdt->type) {
+    case KOPPER_X11:
+    case KOPPER_WIN32:
++   case KOPPER_HEADLESS:
+       /* With Xcb, minImageExtent, maxImageExtent, and currentExtent must always equal the window size.
+        * ...
+        * Due to above restrictions, it is only possible to create a new swapchain on this
+@@ -444,6 +458,7 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+             break;
+          case KOPPER_WAYLAND:
+          case KOPPER_WIN32:
++         case KOPPER_HEADLESS:
+             _mesa_hash_table_init(&screen->dts, screen, _mesa_hash_pointer, _mesa_key_pointer_equal);
+             break;
+          default:
+@@ -516,6 +531,9 @@ zink_kopper_displaytarget_create(struct zink_screen *screen, unsigned tex_usage,
+       break;
+    }
+ #endif
++   case KOPPER_HEADLESS:
++      _mesa_hash_table_insert(&screen->dts, (void *)cdt->info.bos.padding[2], cdt);
++      break;
+    default:
+       UNREACHABLE("unsupported!");
+    }
+@@ -755,7 +773,7 @@ kopper_present(void *data, void *gdata, int thread_idx)
+    cpi->info.pResults = &error;
+ 
+    simple_mtx_lock(screen->queue_lock);
+-   if (screen->driver_workarounds.implicit_sync && cdt->type != KOPPER_WIN32) {
++   if (screen->driver_workarounds.implicit_sync && cdt->type != KOPPER_WIN32 && cdt->type != KOPPER_HEADLESS) {
+       if (!screen->fence) {
+          VkFenceCreateInfo fci = {0};
+          fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
+diff --git a/src/gallium/drivers/zink/zink_kopper.h b/src/gallium/drivers/zink/zink_kopper.h
+index fba05a0..0a9951a 100644
+--- a/src/gallium/drivers/zink/zink_kopper.h
++++ b/src/gallium/drivers/zink/zink_kopper.h
+@@ -74,7 +74,10 @@ struct kopper_swapchain {
+ enum kopper_type {
+    KOPPER_X11,
+    KOPPER_WAYLAND,
+-   KOPPER_WIN32
++   KOPPER_WIN32,
++   /* VK_EXT_headless_surface (the PS4's VideoOut): a fixed-size screen, keyed
++    * by the frontend's drawable in kopper_loader_info::bos.padding[2] */
++   KOPPER_HEADLESS
+ };
+ 
+ struct kopper_displaytarget
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index 732bdcd..e5774a0 100644
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -79,6 +79,10 @@ bool zink_tracing = false;
+ #endif
+ #endif
+ 
++#ifdef __PS4__
++void *zink_ps4_vk_get_instance_proc_addr(void); /* the app's (frontends/ps4/ps4_gl.h) */
++#endif
++
+ #ifdef __APPLE__
+ #include "MoltenVK/mvk_vulkan.h"
+ // Source of MVK_VERSION
+@@ -3365,6 +3369,13 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+ 
+    u_trace_state_init();
+ 
++#ifdef __PS4__
++   /* PS4: RADV is linked into the app, which adds its window system to it and
++    * hands over the entry point (frontends/ps4/ps4_gl.h) */
++   screen->vk_GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)zink_ps4_vk_get_instance_proc_addr();
++   screen->vk_GetDeviceProcAddr = screen->vk_GetInstanceProcAddr ?
++      (PFN_vkGetDeviceProcAddr)screen->vk_GetInstanceProcAddr(VK_NULL_HANDLE, "vkGetDeviceProcAddr") : NULL;
++#else
+    screen->loader_lib = util_dl_open(VK_LIBNAME);
+    if (!screen->loader_lib) {
+       if (!screen->driver_name_is_inferred)
+@@ -3374,6 +3385,7 @@ zink_internal_create_screen(const struct pipe_screen_config *config, int64_t dev
+ 
+    screen->vk_GetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vkGetInstanceProcAddr");
+    screen->vk_GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)util_dl_get_proc_address(screen->loader_lib, "vkGetDeviceProcAddr");
++#endif
+    if (!screen->vk_GetInstanceProcAddr ||
+        !screen->vk_GetDeviceProcAddr) {
+       if (!screen->driver_name_is_inferred)
+diff --git a/src/gallium/frontends/ps4/meson.build b/src/gallium/frontends/ps4/meson.build
+new file mode 100644
+index 0000000..ed9a376
+--- /dev/null
++++ b/src/gallium/frontends/ps4/meson.build
+@@ -0,0 +1,16 @@
++# Copyright 2026 OpenCE PS4 contributors
++# SPDX-License-Identifier: MIT
++
++# PS4: OpenGL (ES) contexts on Zink with a kopper swapchain on a headless
++# surface (ps4_gl.h). A static library the app links with Zink, the GL core
++# and RADV.
++libps4gl = static_library(
++  'ps4gl',
++  files('ps4_gl.c', 'ps4_gl.h'),
++  include_directories : [
++    inc_include, inc_util, inc_mesa, inc_src, inc_gallium,
++    inc_gallium_aux, inc_gallium_drivers, inc_glapi,
++  ],
++  dependencies : [idep_mesautil, dep_thread, idep_nir_headers],
++  build_by_default : true,
++)
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+new file mode 100644
+index 0000000..8a13e23
+--- /dev/null
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -0,0 +1,314 @@
++/*
++ * Copyright 2026 OpenCE PS4 contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++/*
++ * The PS4 frontend (ps4_gl.h): the parts of the DRI frontend's kopper path
++ * (frontends/dri/kopper.c, dri_drawable.c, dri_context.c) that a single
++ * window on a headless surface needs, without the DRI loader interface.
++ */
++
++#include "ps4_gl.h"
++
++#include <stdarg.h>
++#include <stdio.h>
++#include <string.h>
++
++#include <vulkan/vulkan_core.h>
++
++#include "frontend/api.h"
++#include "kopper_interface.h"
++#include "main/glthread.h"
++#include "main/mtypes.h"
++#include "pipe/p_context.h"
++#include "pipe/p_screen.h"
++#include "pipe/p_state.h"
++#include "state_tracker/st_context.h"
++#include "util/os_time.h"
++#include "util/u_atomic.h"
++#include "util/u_inlines.h"
++#include "util/u_memory.h"
++#include "zink/zink_kopper.h"
++#include "zink/zink_public.h"
++#include "glapi.h"
++
++struct ps4gl_window {
++   struct pipe_frontend_drawable base;
++   struct st_visual visual;
++   struct kopper_loader_info info;
++   struct pipe_resource *textures[ST_ATTACHMENT_COUNT];
++   unsigned width, height;
++   struct pipe_fence_handle *throttle_fence;
++   bool flushing;
++};
++
++struct ps4gl_context {
++   struct st_context *st;
++   struct ps4gl_window *window;
++};
++
++static struct pipe_frontend_screen screen;
++static struct st_config_options options;
++static char error_text[256];
++static uint32_t next_drawable_id;
++
++static void
++set_error(const char *format, ...)
++{
++   va_list arguments;
++
++   va_start(arguments, format);
++   vsnprintf(error_text, sizeof(error_text), format, arguments);
++   va_end(arguments);
++}
++
++const char *
++ps4gl_error(void)
++{
++   return error_text;
++}
++
++static int
++screen_get_param(struct pipe_frontend_screen *fscreen, enum st_manager_param param)
++{
++   (void)fscreen;
++   (void)param;
++   return 0;
++}
++
++bool
++ps4gl_initialize(void)
++{
++   struct pipe_screen *pscreen;
++
++   if (screen.screen)
++      return true;
++   pscreen = zink_create_screen(NULL, NULL);
++   if (!pscreen) {
++      set_error("Zink could not create its screen (no Vulkan device, or one Zink cannot use)");
++      return false;
++   }
++   screen.screen = pscreen;
++   screen.get_param = screen_get_param;
++   return true;
++}
++
++/* ---------- the window */
++
++static bool
++window_validate(struct st_context *st, struct pipe_frontend_drawable *drawable,
++                const enum st_attachment_type *statts, unsigned count,
++                struct pipe_resource **out, struct pipe_resource **resolve)
++{
++   struct ps4gl_window *window = (struct ps4gl_window *)drawable;
++   struct pipe_screen *pscreen = screen.screen;
++   unsigned index;
++
++   (void)st;
++   if (resolve)
++      *resolve = NULL;
++   for (index = 0; index < count; index++) {
++      enum st_attachment_type statt = statts[index];
++      struct pipe_resource templ;
++
++      if (!window->textures[statt]) {
++         memset(&templ, 0, sizeof(templ));
++         templ.target = PIPE_TEXTURE_2D;
++         templ.width0 = window->width;
++         templ.height0 = window->height;
++         templ.depth0 = 1;
++         templ.array_size = 1;
++         if (statt == ST_ATTACHMENT_DEPTH_STENCIL) {
++            templ.format = window->visual.depth_stencil_format;
++            templ.bind = PIPE_BIND_DEPTH_STENCIL;
++            if (templ.format != PIPE_FORMAT_NONE)
++               window->textures[statt] = pscreen->resource_create(pscreen, &templ);
++         } else if (statt == ST_ATTACHMENT_BACK_LEFT) {
++            /* the swapchain's images, behind one resource (kopper) */
++            templ.format = window->visual.color_format;
++            templ.bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW | PIPE_BIND_DISPLAY_TARGET;
++            window->textures[statt] = pscreen->resource_create_drawable(pscreen, &templ, &window->info);
++         } else {
++            templ.format = window->visual.color_format;
++            templ.bind = PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW;
++            window->textures[statt] = pscreen->resource_create(pscreen, &templ);
++         }
++      }
++      out[index] = NULL;
++      pipe_resource_reference(&out[index], window->textures[statt]);
++   }
++   return true;
++}
++
++static bool
++window_flush_front(struct st_context *st, struct pipe_frontend_drawable *drawable,
++                   enum st_attachment_type statt)
++{
++   (void)st;
++   (void)drawable;
++   (void)statt;
++   /* only the back buffer is ever shown */
++   return true;
++}
++
++static bool
++window_flush_swapbuffers(struct st_context *st, struct pipe_frontend_drawable *drawable)
++{
++   (void)st;
++   (void)drawable;
++   return true;
++}
++
++struct ps4gl_window *
++ps4gl_create_window(unsigned width, unsigned height, int depth_bits, int stencil_bits)
++{
++   struct ps4gl_window *window = CALLOC_STRUCT(ps4gl_window);
++   VkHeadlessSurfaceCreateInfoEXT *headless;
++
++   if (!window) {
++      set_error("out of memory");
++      return NULL;
++   }
++   window->width = width;
++   window->height = height;
++   window->visual.buffer_mask = ST_ATTACHMENT_BACK_LEFT_MASK;
++   window->visual.color_format = PIPE_FORMAT_R8G8B8A8_UNORM;
++   window->visual.depth_stencil_format = PIPE_FORMAT_NONE;
++   if (depth_bits > 0 || stencil_bits > 0) {
++      window->visual.buffer_mask |= ST_ATTACHMENT_DEPTH_STENCIL_MASK;
++      window->visual.depth_stencil_format = stencil_bits > 0 ? PIPE_FORMAT_Z24_UNORM_S8_UINT :
++         depth_bits > 24 ? PIPE_FORMAT_Z32_FLOAT : PIPE_FORMAT_Z24X8_UNORM;
++      if (!screen.screen->is_format_supported(screen.screen, window->visual.depth_stencil_format,
++                                              PIPE_TEXTURE_2D, 0, 0, PIPE_BIND_DEPTH_STENCIL))
++         window->visual.depth_stencil_format = stencil_bits > 0 ? PIPE_FORMAT_Z32_FLOAT_S8X24_UINT :
++            PIPE_FORMAT_Z32_FLOAT;
++   }
++   window->visual.accum_format = PIPE_FORMAT_NONE;
++
++   /* the surface: VK_EXT_headless_surface; the drawable is the key Zink
++    * finds its swapchain by (zink_kopper.c) */
++   headless = (VkHeadlessSurfaceCreateInfoEXT *)&window->info.bos;
++   headless->sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT;
++   headless->pNext = NULL;
++   headless->flags = 0;
++   window->info.bos.padding[2] = (intptr_t)window;
++   window->info.has_alpha = 0;
++   window->info.initial_swap_interval = 1;
++   window->info.present_opaque = true;
++
++   window->base.visual = &window->visual;
++   window->base.fscreen = &screen;
++   window->base.ID = p_atomic_inc_return(&next_drawable_id);
++   window->base.stamp = 1;
++   window->base.validate = window_validate;
++   window->base.flush_front = window_flush_front;
++   window->base.flush_swapbuffers = window_flush_swapbuffers;
++   return window;
++}
++
++/* ---------- contexts */
++
++struct ps4gl_context *
++ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor, bool debug)
++{
++   struct ps4gl_context *context;
++   struct st_context_attribs attribs;
++   enum st_context_error error = ST_CONTEXT_SUCCESS;
++
++   if (!screen.screen || !window) {
++      set_error("no screen or window");
++      return NULL;
++   }
++   context = CALLOC_STRUCT(ps4gl_context);
++   if (!context) {
++      set_error("out of memory");
++      return NULL;
++   }
++   memset(&attribs, 0, sizeof(attribs));
++   attribs.profile = es ? API_OPENGLES2 : API_OPENGL_CORE;
++   attribs.major = major;
++   attribs.minor = minor;
++   if (debug)
++      attribs.flags |= ST_CONTEXT_FLAG_DEBUG;
++   attribs.visual = window->visual;
++   attribs.options = options;
++   context->st = st_api_create_context(&screen, &attribs, &error, NULL);
++   if (!context->st) {
++      set_error("st_api_create_context failed (%d) for %s %d.%d", (int)error, es ? "OpenGL ES" : "OpenGL",
++                major, minor);
++      FREE(context);
++      return NULL;
++   }
++   context->window = window;
++   return context;
++}
++
++bool
++ps4gl_make_current(struct ps4gl_context *context)
++{
++   if (!context)
++      return st_api_make_current(NULL, NULL, NULL);
++   return st_api_make_current(context->st, &context->window->base, &context->window->base);
++}
++
++/* after the frame's last commands, before the flush: the back buffer made
++ * ready to present (dri_drawable.c's notify_before_flush_cb) */
++static void
++before_flush(void *data)
++{
++   struct ps4gl_context *context = data;
++   struct pipe_context *pipe = context->st->pipe;
++
++   pipe->flush_resource(pipe, context->window->textures[ST_ATTACHMENT_BACK_LEFT]);
++}
++
++void
++ps4gl_swap_buffers(struct ps4gl_context *context)
++{
++   struct ps4gl_window *window;
++   struct pipe_screen *pscreen = screen.screen;
++   struct pipe_resource *back;
++   struct pipe_fence_handle *fence = NULL;
++
++   if (!context)
++      return;
++   window = context->window;
++   back = window->textures[ST_ATTACHMENT_BACK_LEFT];
++   if (!back)
++      return;
++   _mesa_glthread_finish(context->st->ctx);
++   if (window->flushing)
++      return;
++   window->flushing = true;
++   st_context_flush(context->st, ST_FLUSH_END_OF_FRAME, &fence, before_flush, context);
++   window->flushing = false;
++   /* one frame in flight: wait for the previous one (dri_flush's throttle) */
++   if (window->throttle_fence) {
++      pscreen->fence_finish(pscreen, NULL, window->throttle_fence, OS_TIMEOUT_INFINITE);
++      pscreen->fence_reference(pscreen, &window->throttle_fence, NULL);
++   }
++   window->throttle_fence = fence;
++   pscreen->flush_frontbuffer(pscreen, context->st->pipe, back, 0, 0, window, 0, NULL);
++   /* the next frame validates the framebuffer again (the next image) */
++   p_atomic_inc(&window->base.stamp);
++}
++
++void
++ps4gl_set_swap_interval(struct ps4gl_context *context, int interval)
++{
++   struct ps4gl_window *window;
++
++   if (!context)
++      return;
++   window = context->window;
++   window->info.initial_swap_interval = interval;
++   if (window->textures[ST_ATTACHMENT_BACK_LEFT])
++      zink_kopper_set_swap_interval(screen.screen, window->textures[ST_ATTACHMENT_BACK_LEFT], interval);
++}
++
++void *
++ps4gl_get_proc_address(const char *name)
++{
++   return (void *)_mesa_glapi_get_proc_address(name);
++}
+diff --git a/src/gallium/frontends/ps4/ps4_gl.h b/src/gallium/frontends/ps4/ps4_gl.h
+new file mode 100644
+index 0000000..f450eea
+--- /dev/null
++++ b/src/gallium/frontends/ps4/ps4_gl.h
+@@ -0,0 +1,66 @@
++/*
++ * Copyright 2026 OpenCE PS4 contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++/*
++ * PS4: OpenGL (ES) contexts on Zink, the only GL the PS4 can have (its own,
++ * Piglet, cannot compile shaders on retail consoles). Zink draws through RADV,
++ * which the app links statically, and presents through a kopper swapchain on a
++ * Vulkan headless surface that the app's window system puts on VideoOut
++ * (zink_kopper.c, KOPPER_HEADLESS). The app hands Zink its Vulkan entry point
++ * by defining zink_ps4_vk_get_instance_proc_addr().
++ *
++ * One window (the screen) and the contexts made for it; every call but
++ * ps4gl_swap_buffers is made rarely, from any thread.
++ */
++
++#ifndef PS4_GL_H
++#define PS4_GL_H
++
++#include <stdbool.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct ps4gl_window;
++struct ps4gl_context;
++
++/* the app's vkGetInstanceProcAddr (a PFN_vkGetInstanceProcAddr), with its
++ * VK_EXT_headless_surface and VK_KHR_swapchain */
++void *zink_ps4_vk_get_instance_proc_addr(void);
++
++/* creates Zink's screen (the Vulkan instance and device); false if Zink cannot
++ * run, with the reason in ps4gl_error() */
++bool ps4gl_initialize(void);
++
++/* the window of width x height pixels (the swapchain's size): RGBA8 colour,
++ * with a depth/stencil buffer when depth_bits or stencil_bits */
++struct ps4gl_window *ps4gl_create_window(unsigned width, unsigned height, int depth_bits, int stencil_bits);
++
++/* an OpenGL ES context (es is true; the newest version Zink offers, at least
++ * major.minor) or a core profile one, drawing to window */
++struct ps4gl_context *ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor, bool debug);
++
++/* binds context and its window to the calling thread (NULL unbinds) */
++bool ps4gl_make_current(struct ps4gl_context *context);
++
++/* presents the back buffer: flushes the context bound to this thread, waits
++ * for the previous frame's GPU work (one frame in flight) and queues the
++ * present */
++void ps4gl_swap_buffers(struct ps4gl_context *context);
++
++/* 0: present at once (tearing), 1 and more: at the vertical blank */
++void ps4gl_set_swap_interval(struct ps4gl_context *context, int interval);
++
++/* the GL entry point of that name, or NULL */
++void *ps4gl_get_proc_address(const char *name);
++
++const char *ps4gl_error(void);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/src/gallium/meson.build b/src/gallium/meson.build
+index 9b02fd1..eb36e7f 100644
+--- a/src/gallium/meson.build
++++ b/src/gallium/meson.build
+@@ -198,6 +198,9 @@ else
+ endif
+ if with_gallium_zink
+   subdir('drivers/zink')
++  if get_option('ps4-gl')
++    subdir('frontends/ps4')
++  endif
+ else
+   driver_zink = declare_dependency()
+ endif
+-- 
+2.43.0
+
+
+From 60f417e460ce655c7ad7e4d05532b41dd25b0a23 Mon Sep 17 00:00:00 2001
+From: ShiroKlein <ihaideezi@gmail.com>
+Date: Thu, 22 Oct 2026 07:04:18 +0300
+Subject: [PATCH 02/10] PS4: Zink's shader cache named by a fixed build id (the
+ app has no build id note)
+
+---
+ src/gallium/drivers/zink/zink_screen.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index e5774a0..52db93b 100644
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -308,7 +308,13 @@ disk_cache_init(struct zink_screen *screen)
+    struct mesa_blake3 ctx;
+    _mesa_blake3_init(&ctx);
+ 
+-#if HAVE_BUILD_ID
++#if defined(__PS4__)
++   /* PS4: Zink is linked into the app, which has no build id note to find
++    * (it crashed reading a NULL one); the build is named here instead, and
++    * renamed when the shaders it makes change */
++   static const char ps4_build[] = "opence-zink-ps4-1";
++   _mesa_blake3_update(&ctx, ps4_build, sizeof(ps4_build));
++#elif HAVE_BUILD_ID
+    /* Hash in the zink driver build. */
+    const struct build_id_note *note =
+        build_id_find_nhdr_for_addr(disk_cache_init);
+-- 
+2.43.0
+
+
+From 016f64f599baae9b7bc91cb7b0593a811bde2913 Mon Sep 17 00:00:00 2001
+From: ShiroKlein <ihaideezi@gmail.com>
+Date: Wed, 21 Oct 2026 18:28:14 +0300
+Subject: [PATCH 03/10] SSBU: the shader cache's folder read with getenv on the
+ PS4 (OpenOrbis's secure_getenv returns nothing), its files used without flock
+ where the file system has none, its start in the log
+
+---
+ src/util/disk_cache.c   | 5 +++++
+ src/util/fossilize_db.c | 6 ++++++
+ src/util/os_misc.c      | 4 +++-
+ 3 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/src/util/disk_cache.c b/src/util/disk_cache.c
+index b58427c..6c26acc 100644
+--- a/src/util/disk_cache.c
++++ b/src/util/disk_cache.c
+@@ -169,6 +169,11 @@ disk_cache_type_create(const char *gpu_name,
+    cache->path_init_failed = false;
+ 
+  path_fail:
++#ifdef __PS4__
++   /* (on with its folder; off with a folder: its files could not be opened or read) */
++   fprintf(stderr, "mesa: shader cache %s (%s)\n", cache->path_init_failed ? "off" : "on",
++           cache->path ? cache->path : "no folder: MESA_SHADER_CACHE_DIR unread, or the folder not made");
++#endif
+ 
+    cache->driver_keys_blob_size = cv_size;
+ 
+diff --git a/src/util/fossilize_db.c b/src/util/fossilize_db.c
+index 1ae5e59..0072273 100644
+--- a/src/util/fossilize_db.c
++++ b/src/util/fossilize_db.c
+@@ -205,6 +205,12 @@ static int lock_file_with_timeout(FILE *f, int64_t timeout)
+          break;
+       usleep(1000);
+    }
++#ifdef __PS4__
++   /* (only the game itself writes the PS4's cache: a file system without the lock is no reason
++    * to go without the cache) */
++   if (err == -1 && errno != EAGAIN)
++      err = 0;
++#endif
+    return err;
+ }
+ 
+diff --git a/src/util/os_misc.c b/src/util/os_misc.c
+index ee2b790..367e7e9 100644
+--- a/src/util/os_misc.c
++++ b/src/util/os_misc.c
+@@ -225,7 +225,9 @@ os_get_option_internal(const char *name, bool use_secure_getenv)
+ {
+    const char *opt;
+    if (use_secure_getenv) {
+-#ifdef HAVE_SECURE_GETENV
++      /* (not on the PS4: OpenOrbis's musl takes the app for a set-id one - no auxiliary vector to
++       * say otherwise - and its secure_getenv returns nothing, MESA_SHADER_CACHE_DIR included) */
++#if defined(HAVE_SECURE_GETENV) && !defined(__PS4__)
+       opt = secure_getenv(name);
+ #else
+       opt = getenv(name);
+-- 
+2.43.0
+
+
+From 3d5a31cc5e4138e37d805cc6a54a2d5ada0a75a3 Mon Sep 17 00:00:00 2001
+From: ShiroKlein <ihaideezi@gmail.com>
+Date: Thu, 22 Oct 2026 07:38:02 +0300
+Subject: [PATCH 04/10] PS4: six cores for Gallium's threaded context and
+ glthread (OpenOrbis's sysconf says one), glthread on in the PS4 frontend, two
+ frames in flight
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 20 ++++++++++++++------
+ src/gallium/frontends/ps4/ps4_gl.h |  2 +-
+ src/util/u_cpu_detect.c            |  7 +++++++
+ 3 files changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 8a13e23..513daef 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -29,6 +29,7 @@
+ #include "util/u_atomic.h"
+ #include "util/u_inlines.h"
+ #include "util/u_memory.h"
++#include "util/u_debug.h"
+ #include "zink/zink_kopper.h"
+ #include "zink/zink_public.h"
+ #include "glapi.h"
+@@ -39,7 +40,8 @@ struct ps4gl_window {
+    struct kopper_loader_info info;
+    struct pipe_resource *textures[ST_ATTACHMENT_COUNT];
+    unsigned width, height;
+-   struct pipe_fence_handle *throttle_fence;
++   /* the last frames' fences: a frame waits for the one two frames back */
++   struct pipe_fence_handle *throttle_fences[2];
+    bool flushing;
+ };
+ 
+@@ -241,6 +243,10 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+       return NULL;
+    }
+    context->window = window;
++   /* glthread: the GL calls recorded on the caller's thread and run on
++    * another (as the DRI frontend does with mesa_glthread, on by default here) */
++   if (debug_get_bool_option("mesa_glthread", true))
++      _mesa_glthread_init(context->st->ctx);
+    return context;
+ }
+ 
+@@ -283,12 +289,14 @@ ps4gl_swap_buffers(struct ps4gl_context *context)
+    window->flushing = true;
+    st_context_flush(context->st, ST_FLUSH_END_OF_FRAME, &fence, before_flush, context);
+    window->flushing = false;
+-   /* one frame in flight: wait for the previous one (dri_flush's throttle) */
+-   if (window->throttle_fence) {
+-      pscreen->fence_finish(pscreen, NULL, window->throttle_fence, OS_TIMEOUT_INFINITE);
+-      pscreen->fence_reference(pscreen, &window->throttle_fence, NULL);
++   /* two frames in flight (dri_flush's throttle allows one): this one waits
++    * for the frame two back, so a slow frame does not stall the next */
++   if (window->throttle_fences[0]) {
++      pscreen->fence_finish(pscreen, NULL, window->throttle_fences[0], OS_TIMEOUT_INFINITE);
++      pscreen->fence_reference(pscreen, &window->throttle_fences[0], NULL);
+    }
+-   window->throttle_fence = fence;
++   window->throttle_fences[0] = window->throttle_fences[1];
++   window->throttle_fences[1] = fence;
+    pscreen->flush_frontbuffer(pscreen, context->st->pipe, back, 0, 0, window, 0, NULL);
+    /* the next frame validates the framebuffer again (the next image) */
+    p_atomic_inc(&window->base.stamp);
+diff --git a/src/gallium/frontends/ps4/ps4_gl.h b/src/gallium/frontends/ps4/ps4_gl.h
+index f450eea..e04769b 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.h
++++ b/src/gallium/frontends/ps4/ps4_gl.h
+@@ -47,7 +47,7 @@ struct ps4gl_context *ps4gl_create_context(struct ps4gl_window *window, bool es,
+ bool ps4gl_make_current(struct ps4gl_context *context);
+ 
+ /* presents the back buffer: flushes the context bound to this thread, waits
+- * for the previous frame's GPU work (one frame in flight) and queues the
++ * for the GPU work of the frame two back (two frames in flight) and queues the
+  * present */
+ void ps4gl_swap_buffers(struct ps4gl_context *context);
+ 
+diff --git a/src/util/u_cpu_detect.c b/src/util/u_cpu_detect.c
+index db49368..a9f992f 100644
+--- a/src/util/u_cpu_detect.c
++++ b/src/util/u_cpu_detect.c
+@@ -779,6 +779,13 @@ _util_cpu_detect_once(void)
+ #  endif /* DETECT_OS_BSD */
+ #endif /* DETECT_OS_POSIX */
+ 
++#ifdef __PS4__
++   /* PS4: OpenOrbis's sysconf answers 1 (it asks the kernel with Linux's call
++    * numbers), which turned Gallium's threaded context and glthread off. An
++    * app runs on six of the seven cores. */
++   available_cpus = 6;
++   total_cpus = 7;
++#endif
+    util_cpu_caps.nr_cpus = MAX2(1, available_cpus);
+    total_cpus = MAX2(total_cpus, util_cpu_caps.nr_cpus);
+ 
+-- 
+2.43.0
+
+
+From 3c617f2f34c3f84321c65e05d635a537efc34490 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:10:27 -0800
+Subject: [PATCH 05/10] PS4: typed vertex fetches aligned to their element
+ size, switchable at run time (Crema)
+
+---
+ src/amd/common/ac_shader_util.c | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/src/amd/common/ac_shader_util.c b/src/amd/common/ac_shader_util.c
+index 7ac9733..b4b08d3 100644
+--- a/src/amd/common/ac_shader_util.c
++++ b/src/amd/common/ac_shader_util.c
+@@ -506,6 +506,11 @@ ac_get_vtx_format_info(enum amd_gfx_level level, bool has_alpha_adjust_bug, enum
+  * also if the VBO offset is aligned to a scalar (eg. stride is 8 and VBO
+  * offset is 2 for R16G16B16A16_SNORM).
+  */
++#if defined(__PS4__) || defined(AC_PS4_ALIGNED_VERTEX_FETCH)
++/* PS4 (Crema setting vertex_fetch): 1 = gfx7's usual unaligned typed fetches, as upstream (a test) */
++int ac_ps4_unaligned_vertex_fetch = 0;
++#endif
++
+ static bool
+ is_fetch_size_safe(const enum amd_gfx_level gfx_level, const struct ac_vtx_format_info* vtx_info,
+                    const unsigned offset, const unsigned alignment, const unsigned channels)
+@@ -514,7 +519,16 @@ is_fetch_size_safe(const enum amd_gfx_level gfx_level, const struct ac_vtx_forma
+       return false;
+ 
+    unsigned vertex_byte_size = vtx_info->chan_byte_size * channels;
+-   return (gfx_level >= GFX7 && gfx_level <= GFX9) ||
++#if defined(__PS4__) || defined(AC_PS4_ALIGNED_VERTEX_FETCH)
++   /* PS4: Liverpool (gfx7) needs typed vertex fetches aligned to their element size, like gfx6.
++    * An 8_8 fetch at an odd address (an R8G8B8A8 attribute whose first channel is unused) read
++    * wrong data: the bone weights of every skinned model in Sonic Lost World, whose legs shattered.
++    */
++   const bool unaligned_ok = ac_ps4_unaligned_vertex_fetch && gfx_level >= GFX7 && gfx_level <= GFX9;
++#else
++   const bool unaligned_ok = gfx_level >= GFX7 && gfx_level <= GFX9;
++#endif
++   return unaligned_ok ||
+           (offset % vertex_byte_size == 0 && MAX2(alignment, 1) % vertex_byte_size == 0);
+ }
+ 
+-- 
+2.43.0
+
+
+From e542fb2b0c4c57d8ae647fcfb573816d341a7c85 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:10:27 -0800
+Subject: [PATCH 06/10] PS4 frontend: an ES context the driver cannot match
+ steps down to the best version it offers (Halo asks for 3.2 and its renderer
+ takes 3.1 and 3.0) instead of leaving the app with none
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 513daef..0784c05 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -236,6 +236,30 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+    attribs.visual = window->visual;
+    attribs.options = options;
+    context->st = st_api_create_context(&screen, &attribs, &error, NULL);
++   /* A context newer than the driver can advertise is refused outright
++    * (st_manager.c's version check, ST_CONTEXT_ERROR_BAD_VERSION) and the app
++    * would go on with no context at all. Halo asks for ES 3.2, but its
++    * renderer takes 3.1 and 3.0 too (d3d8_gl.c's gl_initialize reads the
++    * context's version and takes its capabilities from it), so step down to
++    * the best one the driver offers instead of failing.
++    */
++   if (!context->st && es && error == ST_CONTEXT_ERROR_BAD_VERSION && major >= 3) {
++      int lower = major == 3 ? minor - 1 : 2;
++
++      for (; lower >= 0; lower--) {
++         attribs.major = 3;
++         attribs.minor = lower;
++         error = ST_CONTEXT_SUCCESS;
++         context->st = st_api_create_context(&screen, &attribs, &error, NULL);
++         if (context->st) {
++            fprintf(stderr, "MESA: PS4: OpenGL ES %d.%d asked for, the driver's is 3.%d\n",
++                    major, minor, lower);
++            break;
++         }
++         if (error != ST_CONTEXT_ERROR_BAD_VERSION)
++            break;
++      }
++   }
+    if (!context->st) {
+       set_error("st_api_create_context failed (%d) for %s %d.%d", (int)error, es ? "OpenGL ES" : "OpenGL",
+                 major, minor);
+-- 
+2.43.0
+
+
+From f0a22dcd40f632f3cc2bd457b806776d726ec5c4 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:10:27 -0800
+Subject: [PATCH 07/10] Mesa: the ES version shortfall names the extensions
+ that hold it down in the log
+
+---
+ src/mesa/main/version.c | 103 ++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 98 insertions(+), 5 deletions(-)
+
+diff --git a/src/mesa/main/version.c b/src/mesa/main/version.c
+index 17a53dd..1ed2e1a 100644
+--- a/src/mesa/main/version.c
++++ b/src/mesa/main/version.c
+@@ -474,6 +474,92 @@ compute_version(const struct gl_extensions *extensions,
+    return version;
+ }
+ 
++/* Why the driver's context falls short of the version asked for: the version
++ * check answers only "bad version", which tells nobody what to fix. */
++static void
++log_es_version_shortfall(const struct gl_extensions *extensions,
++                         const struct gl_constants *consts,
++                         GLuint version)
++{
++   static bool logged;
++   char missing[3072];
++   size_t used = 0;
++
++   if (logged)
++      return;
++   logged = true;
++   missing[0] = 0;
++#define NOTE(condition, name)                                                  \
++   do {                                                                        \
++      if (!(condition) && used < sizeof(missing))                              \
++         used += snprintf(missing + used, sizeof(missing) - used, " %s", name); \
++   } while (0)
++   NOTE(extensions->ARB_vertex_shader, "ARB_vertex_shader");
++   NOTE(extensions->ARB_fragment_shader, "ARB_fragment_shader");
++   NOTE(extensions->ARB_texture_non_power_of_two, "ARB_texture_non_power_of_two");
++   NOTE(extensions->EXT_blend_equation_separate, "EXT_blend_equation_separate");
++   NOTE(extensions->ARB_half_float_vertex, "ARB_half_float_vertex");
++   NOTE(extensions->ARB_internalformat_query, "ARB_internalformat_query");
++   NOTE(extensions->ARB_map_buffer_range, "ARB_map_buffer_range");
++   NOTE(extensions->ARB_shader_texture_lod, "ARB_shader_texture_lod");
++   NOTE(extensions->OES_texture_float, "OES_texture_float");
++   NOTE(extensions->OES_texture_half_float, "OES_texture_half_float");
++   NOTE(extensions->OES_texture_half_float_linear, "OES_texture_half_float_linear");
++   NOTE(extensions->ARB_texture_rg, "ARB_texture_rg");
++   NOTE(extensions->ARB_depth_buffer_float, "ARB_depth_buffer_float");
++   NOTE(extensions->ARB_framebuffer_object, "ARB_framebuffer_object");
++   NOTE(extensions->EXT_sRGB, "EXT_sRGB");
++   NOTE(extensions->EXT_packed_float, "EXT_packed_float");
++   NOTE(extensions->EXT_texture_array, "EXT_texture_array");
++   NOTE(extensions->EXT_texture_shared_exponent, "EXT_texture_shared_exponent");
++   NOTE(extensions->EXT_texture_sRGB, "EXT_texture_sRGB");
++   NOTE(extensions->EXT_transform_feedback, "EXT_transform_feedback");
++   NOTE(extensions->ARB_draw_instanced, "ARB_draw_instanced");
++   NOTE(extensions->ARB_instanced_arrays, "ARB_instanced_arrays");
++   NOTE(extensions->ARB_uniform_buffer_object, "ARB_uniform_buffer_object");
++   NOTE(extensions->EXT_texture_snorm, "EXT_texture_snorm");
++   NOTE(extensions->NV_primitive_restart || consts->PrimitiveRestartFixedIndex, "NV_primitive_restart");
++   NOTE(extensions->OES_depth_texture_cube_map, "OES_depth_texture_cube_map");
++   NOTE(extensions->EXT_texture_type_2_10_10_10_REV, "EXT_texture_type_2_10_10_10_REV");
++   NOTE(consts->MaxColorAttachments >= 4, "MaxColorAttachments>=4");
++   NOTE(consts->MaxVertexAttribStride >= 2048, "MaxVertexAttribStride>=2048");
++   NOTE(consts->MaxComputeWorkGroupInvocations >= 128, "MaxComputeWorkGroupInvocations>=128");
++   NOTE(consts->Program[MESA_SHADER_COMPUTE].MaxShaderStorageBlocks, "compute storage blocks");
++   NOTE(consts->Program[MESA_SHADER_COMPUTE].MaxAtomicBuffers, "compute atomic buffers");
++   NOTE(consts->Program[MESA_SHADER_COMPUTE].MaxImageUniforms, "compute image uniforms");
++   NOTE(extensions->ARB_arrays_of_arrays, "ARB_arrays_of_arrays");
++   NOTE(extensions->ARB_draw_indirect, "ARB_draw_indirect");
++   NOTE(extensions->ARB_explicit_uniform_location, "ARB_explicit_uniform_location");
++   NOTE(extensions->ARB_framebuffer_no_attachments, "ARB_framebuffer_no_attachments");
++   NOTE(extensions->ARB_shading_language_packing, "ARB_shading_language_packing");
++   NOTE(extensions->ARB_stencil_texturing, "ARB_stencil_texturing");
++   NOTE(extensions->ARB_texture_multisample, "ARB_texture_multisample");
++   NOTE(extensions->ARB_texture_gather, "ARB_texture_gather");
++   NOTE(extensions->MESA_shader_integer_functions, "MESA_shader_integer_functions");
++   NOTE(extensions->EXT_shader_integer_mix, "EXT_shader_integer_mix");
++   NOTE(extensions->ARB_shader_atomic_counters, "ARB_shader_atomic_counters");
++   NOTE(extensions->ARB_shader_image_load_store, "ARB_shader_image_load_store");
++   NOTE(extensions->ARB_shader_image_size, "ARB_shader_image_size");
++   NOTE(extensions->ARB_shader_storage_buffer_object, "ARB_shader_storage_buffer_object");
++   NOTE(extensions->EXT_color_buffer_float, "EXT_color_buffer_float");
++   NOTE(extensions->EXT_draw_buffers2, "EXT_draw_buffers2");
++   NOTE(extensions->KHR_blend_equation_advanced, "KHR_blend_equation_advanced");
++   NOTE(extensions->KHR_robustness, "KHR_robustness");
++   NOTE(extensions->KHR_texture_compression_astc_ldr, "KHR_texture_compression_astc_ldr");
++   NOTE(extensions->OES_copy_image, "OES_copy_image");
++   NOTE(extensions->ARB_draw_buffers_blend, "ARB_draw_buffers_blend");
++   NOTE(extensions->ARB_draw_elements_base_vertex, "ARB_draw_elements_base_vertex");
++   NOTE(extensions->OES_geometry_shader, "OES_geometry_shader");
++   NOTE(extensions->OES_primitive_bounding_box, "OES_primitive_bounding_box");
++   NOTE(extensions->OES_sample_variables, "OES_sample_variables");
++   NOTE(extensions->ARB_tessellation_shader, "ARB_tessellation_shader");
++   NOTE(extensions->OES_texture_buffer, "OES_texture_buffer");
++   NOTE(extensions->OES_texture_cube_map_array, "OES_texture_cube_map_array");
++   NOTE(extensions->ARB_texture_stencil8, "ARB_texture_stencil8");
++#undef NOTE
++   fprintf(stderr, "MESA: OpenGL ES %u.%u: missing%s\n", version / 10, version % 10, missing);
++}
++
+ static GLuint
+ compute_version_es2(const struct gl_extensions *extensions,
+                     const struct gl_constants *consts)
+@@ -551,17 +637,24 @@ compute_version_es2(const struct gl_extensions *extensions,
+                          extensions->OES_texture_cube_map_array &&
+                          extensions->ARB_texture_stencil8);
+ 
++   GLuint version;
++
+    if (ver_3_2) {
+-      return 32;
++      version = 32;
+    } else if (ver_3_1) {
+-      return 31;
++      version = 31;
+    } else if (ver_3_0) {
+-      return 30;
++      version = 30;
+    } else if (ver_2_0) {
+-      return 20;
++      version = 20;
+    } else {
+-      return 0;
++      version = 0;
+    }
++
++   if (version < 32)
++      log_es_version_shortfall(extensions, consts, version);
++
++   return version;
+ }
+ 
+ GLuint
+-- 
+2.43.0
+
+
+From 713583cf833eea7ab83ff20b75955c74fdcf96ce Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:24:15 -0800
+Subject: [PATCH 08/10] PS4 frontend: the set_background_context callback
+ glthread's worker calls (st_context.c calls it past a compiled-out assert), a
+ context request the driver can meet (ES 3.0: a request above the driver's is
+ refused, and the context reports the driver's version anyway), and the ES
+ shortfall in MESA_LOG_FILE
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 66 +++++++++++++++++++-----------
+ src/mesa/main/version.c            |  3 +-
+ 2 files changed, 43 insertions(+), 26 deletions(-)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 0784c05..ac58cbe 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -25,7 +25,9 @@
+ #include "pipe/p_screen.h"
+ #include "pipe/p_state.h"
+ #include "state_tracker/st_context.h"
++#include "util/log.h"
+ #include "util/os_time.h"
++#include "util/u_queue.h"
+ #include "util/u_atomic.h"
+ #include "util/u_inlines.h"
+ #include "util/u_memory.h"
+@@ -79,6 +81,19 @@ screen_get_param(struct pipe_frontend_screen *fscreen, enum st_manager_param par
+    return 0;
+ }
+ 
++/* glthread's worker announces itself through st_set_background_context
++ * (st_context.c: fscreen->set_background_context(st, queue_info)), and a
++ * release build keeps only the call, not the assert that checks it. The DRI
++ * frontend's handler only gives the HUD the queue to watch (dri_screen.c);
++ * there is no HUD here, so there is nothing to do. Without this the first
++ * glthread job jumps to NULL. */
++static void
++screen_set_background_context(struct st_context *st, struct util_queue_monitoring *queue_info)
++{
++   (void)st;
++   (void)queue_info;
++}
++
+ bool
+ ps4gl_initialize(void)
+ {
+@@ -93,6 +108,7 @@ ps4gl_initialize(void)
+    }
+    screen.screen = pscreen;
+    screen.get_param = screen_get_param;
++   screen.set_background_context = screen_set_background_context;
+    return true;
+ }
+ 
+@@ -235,42 +251,42 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+       attribs.flags |= ST_CONTEXT_FLAG_DEBUG;
+    attribs.visual = window->visual;
+    attribs.options = options;
+-   context->st = st_api_create_context(&screen, &attribs, &error, NULL);
+-   /* A context newer than the driver can advertise is refused outright
+-    * (st_manager.c's version check, ST_CONTEXT_ERROR_BAD_VERSION) and the app
+-    * would go on with no context at all. Halo asks for ES 3.2, but its
+-    * renderer takes 3.1 and 3.0 too (d3d8_gl.c's gl_initialize reads the
+-    * context's version and takes its capabilities from it), so step down to
+-    * the best one the driver offers instead of failing.
++   /* attribs.major/minor feed one thing only: st_manager.c's check that the
++    * context the driver builds is at least the version asked for. The
++    * context's own version is what the driver can advertise, never the
++    * request. Halo asks for ES 3.2, which an AMD GPU cannot advertise: Mesa
++    * counts KHR_texture_compression_astc_ldr as an ES 3.2 requirement and
++    * AMD has no ASTC, so the request is refused and the app is left with no
++    * context at all. Ask for the least the renderer needs (ES 3.0:
++    * d3d8_gl.c's gl_initialize takes its capabilities from the version it
++    * finds) and let the context report the best the driver has.
+     */
+-   if (!context->st && es && error == ST_CONTEXT_ERROR_BAD_VERSION && major >= 3) {
+-      int lower = major == 3 ? minor - 1 : 2;
+-
+-      for (; lower >= 0; lower--) {
+-         attribs.major = 3;
+-         attribs.minor = lower;
+-         error = ST_CONTEXT_SUCCESS;
+-         context->st = st_api_create_context(&screen, &attribs, &error, NULL);
+-         if (context->st) {
+-            fprintf(stderr, "MESA: PS4: OpenGL ES %d.%d asked for, the driver's is 3.%d\n",
+-                    major, minor, lower);
+-            break;
+-         }
+-         if (error != ST_CONTEXT_ERROR_BAD_VERSION)
+-            break;
+-      }
++   if (es && major >= 3) {
++      attribs.major = 3;
++      attribs.minor = 0;
+    }
++   context->st = st_api_create_context(&screen, &attribs, &error, NULL);
+    if (!context->st) {
+       set_error("st_api_create_context failed (%d) for %s %d.%d", (int)error, es ? "OpenGL ES" : "OpenGL",
+                 major, minor);
+       FREE(context);
+       return NULL;
+    }
++   mesa_logi("PS4: %s %d.%d asked for, the context is %d.%d",
++             es ? "OpenGL ES" : "OpenGL", major, minor,
++             context->st->ctx->Version / 10, context->st->ctx->Version % 10);
+    context->window = window;
+    /* glthread: the GL calls recorded on the caller's thread and run on
+-    * another (as the DRI frontend does with mesa_glthread, on by default here) */
+-   if (debug_get_bool_option("mesa_glthread", true))
++    * another (as the DRI frontend does with mesa_glthread) */
++   if (debug_get_bool_option("mesa_glthread", true)) {
++      mesa_logi("PS4: glthread: starting");
+       _mesa_glthread_init(context->st->ctx);
++      mesa_logi("PS4: glthread: ready");
++   } else {
++      /* the renderer's own buffer writes follow this (host_gl.c) */
++      setenv("mesa_glthread", "false", 1);
++      mesa_logi("PS4: glthread: off");
++   }
+    return context;
+ }
+ 
+diff --git a/src/mesa/main/version.c b/src/mesa/main/version.c
+index 1ed2e1a..6ea02f3 100644
+--- a/src/mesa/main/version.c
++++ b/src/mesa/main/version.c
+@@ -27,6 +27,7 @@
+ #include "context.h"
+ #include "draw_validate.h"
+ 
++#include "util/log.h"
+ #include "util/os_misc.h"
+ #include "util/simple_mtx.h"
+ 
+@@ -557,7 +558,7 @@ log_es_version_shortfall(const struct gl_extensions *extensions,
+    NOTE(extensions->OES_texture_cube_map_array, "OES_texture_cube_map_array");
+    NOTE(extensions->ARB_texture_stencil8, "ARB_texture_stencil8");
+ #undef NOTE
+-   fprintf(stderr, "MESA: OpenGL ES %u.%u: missing%s\n", version / 10, version % 10, missing);
++   mesa_loge("OpenGL ES %u.%u: missing%s", version / 10, version % 10, missing);
+ }
+ 
+ static GLuint
+-- 
+2.43.0
+
+
+From fc0ccd21e3255a95dba530249b62aadd3de96d26 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 18:49:03 -0800
+Subject: [PATCH 09/10] PS4 frontend: a teardown (the context, its glthread,
+ the window's resources and Zink's screen) before the process ends, as the DRI
+ frontend has
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 45 ++++++++++++++++++++++++++++++
+ src/gallium/frontends/ps4/ps4_gl.h | 10 +++++++
+ 2 files changed, 55 insertions(+)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index ac58cbe..4dbb106 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -290,6 +290,51 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+    return context;
+ }
+ 
++void
++ps4gl_destroy_context(struct ps4gl_context *context)
++{
++   if (!context)
++      return;
++   mesa_logi("PS4: destroying the context");
++   if (context->st) {
++      st_api_make_current(NULL, NULL, NULL);
++      /* as the DRI frontend does: the glthread's work first, then a flush, then
++       * the context itself */
++      _mesa_glthread_finish(context->st->ctx);
++      st_context_flush(context->st, 0, NULL, NULL, NULL);
++      st_destroy_context(context->st);
++   }
++   FREE(context);
++}
++
++void
++ps4gl_destroy_window(struct ps4gl_window *window)
++{
++   unsigned i;
++
++   if (!window)
++      return;
++   mesa_logi("PS4: destroying the window");
++   if (screen.screen) {
++      for (i = 0; i < ARRAY_SIZE(window->throttle_fences); i++)
++         if (window->throttle_fences[i])
++            screen.screen->fence_reference(screen.screen, &window->throttle_fences[i], NULL);
++   }
++   for (i = 0; i < ST_ATTACHMENT_COUNT; i++)
++      pipe_resource_reference(&window->textures[i], NULL);
++   FREE(window);
++}
++
++void
++ps4gl_terminate(void)
++{
++   if (!screen.screen)
++      return;
++   mesa_logi("PS4: destroying the screen (the Vulkan device)");
++   screen.screen->destroy(screen.screen);
++   screen.screen = NULL;
++}
++
+ bool
+ ps4gl_make_current(struct ps4gl_context *context)
+ {
+diff --git a/src/gallium/frontends/ps4/ps4_gl.h b/src/gallium/frontends/ps4/ps4_gl.h
+index e04769b..faca438 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.h
++++ b/src/gallium/frontends/ps4/ps4_gl.h
+@@ -46,6 +46,16 @@ struct ps4gl_context *ps4gl_create_context(struct ps4gl_window *window, bool es,
+ /* binds context and its window to the calling thread (NULL unbinds) */
+ bool ps4gl_make_current(struct ps4gl_context *context);
+ 
++/* The process is ending: destroy the context (and its glthread), the
++ * window's resources and the screen (Zink's Vulkan device), then close
++ * VideoOut. A process that dies with the GPU and video session alive is a
++ * crash to the system (CE-34878-0); closing them is what the other PS4
++ * ports do before they exit. */
++void ps4gl_destroy_context(struct ps4gl_context *context);
++void ps4gl_destroy_window(struct ps4gl_window *window);
++void ps4gl_terminate(void);
++void ps4_wsi_shutdown(void);
++
+ /* presents the back buffer: flushes the context bound to this thread, waits
+  * for the GPU work of the frame two back (two frames in flight) and queues the
+  * present */
+-- 
+2.43.0
+
+
+From 72b56e2d0ba570974bb40b5f3bbd68b81a97c35f Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 18:52:41 -0800
+Subject: [PATCH 10/10] PS4 frontend: glthread's queued calls run while the
+ context is still current (unbinding first left glapi's context NULL and
+ glDeleteSync crashed)
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 4dbb106..cdcf829 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -297,10 +297,11 @@ ps4gl_destroy_context(struct ps4gl_context *context)
+       return;
+    mesa_logi("PS4: destroying the context");
+    if (context->st) {
+-      st_api_make_current(NULL, NULL, NULL);
+-      /* as the DRI frontend does: the glthread's work first, then a flush, then
+-       * the context itself */
++      /* as the DRI frontend does: the glthread's queued calls first, while the
++       * context is still current (they look it up through glapi), then unbind,
++       * then a flush, then the context itself */
+       _mesa_glthread_finish(context->st->ctx);
++      st_api_make_current(NULL, NULL, NULL);
+       st_context_flush(context->st, 0, NULL, NULL, NULL);
+       st_destroy_context(context->st);
+    }
+-- 
+2.43.0
+
