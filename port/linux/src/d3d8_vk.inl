@@ -1600,6 +1600,8 @@ static void vk_textures_frame(void);
 
 /* the frame's end: the back buffer shown, the stream handed over, the next frame started with nothing bound and no data */
 static BOOL vk_blank_frame;
+/* the port's loading screen's picture for this frame: an image id and its size */
+static uint32_t vk_picture_id, vk_picture_width, vk_picture_height;
 
 /* the port's loading screen (loading_screen.c) draws through the port's
 picture path (halo_draw_picture): with Vulkan the frame it is over is shown
@@ -1626,7 +1628,12 @@ static void vk_present(void)
 	command = stream_command(VK_COMMAND_PRESENT, sizeof(*command));
 	surface_describe(&device.back_buffer, FALSE, &command->back_buffer, scale);
 	command->blank = vk_blank_frame ? 1 : 0;
+	command->picture = vk_picture_id;
+	command->picture_width = vk_picture_width;
+	command->picture_height = vk_picture_height;
 	vk_blank_frame = FALSE;
+	vk_picture_id = 0;
+	vk_picture_width = vk_picture_height = 0;
 	stream_flush();
 	stats_log_frame_shown();
 	/* (the frame's end as every renderer's: display.max_fps's clock with
@@ -1763,6 +1770,59 @@ static void vk_image_data(uint32_t id, unsigned long level, unsigned long face, 
 	command->data.offset = 0;
 	command->top = (uint32_t)top;
 	command->rows = (uint32_t)rows;
+}
+
+/* the port's loading screen's picture (d3d8_gl.c's halo_draw_picture): its RGBA bytes as
+an image the present shows letterboxed; the same image is kept and its texels uploaded
+again each step (640x480, the Xbox's 4:3) */
+void xgpu_vulkan_picture(const unsigned char *rgba, long width, long height)
+{
+	static uint32_t id;
+	static unsigned long image_width, image_height, buffer_size;
+	static unsigned char *bgra;
+	unsigned long pixels, index;
+
+	if (!vk.ready || !rgba || width <= 0 || height <= 0)
+		return;
+	if (!id || image_width != (unsigned long)width || image_height != (unsigned long)height)
+	{
+		if (id)
+			vk_image_free(id);
+		id = vk_id_take();
+		if (!id)
+		{
+			xgpu_vulkan_picture_blank();
+			return;
+		}
+		vk_image_make(id, VK_IMAGE_2D, VK_IMAGE_FORMAT_BGRA, (unsigned long)width, (unsigned long)height, 1, 1);
+		image_width = (unsigned long)width;
+		image_height = (unsigned long)height;
+	}
+	pixels = (unsigned long)width * (unsigned long)height;
+	if (buffer_size < pixels * 4)
+	{
+		unsigned char *grown = realloc(bgra, pixels * 4);
+
+		if (!grown)
+		{
+			xgpu_vulkan_picture_blank();
+			return;
+		}
+		bgra = grown;
+		buffer_size = pixels * 4;
+	}
+	/* (RGBA bytes as the 32-bit ARGB words the backend's BGRA images take) */
+	for (index = 0; index < pixels; index++)
+	{
+		bgra[index * 4 + 0] = rgba[index * 4 + 2];
+		bgra[index * 4 + 1] = rgba[index * 4 + 1];
+		bgra[index * 4 + 2] = rgba[index * 4 + 0];
+		bgra[index * 4 + 3] = rgba[index * 4 + 3];
+	}
+	vk_image_data(id, 0, 0, bgra, pixels * 4, 0, 0);
+	vk_picture_id = id;
+	vk_picture_width = (uint32_t)width;
+	vk_picture_height = (uint32_t)height;
 }
 
 /* whether BC1 to BC3 go to the device as they are (said once) */

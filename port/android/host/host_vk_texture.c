@@ -235,6 +235,14 @@ static void barrier(VkCommandBuffer command, struct host_vk_image *image, VkImag
 	image->layout = to;
 }
 
+/* the game's image read by a transfer (the loading screen's picture, blitted into the
+swapchain): outside any rendering, as the texels' copies are */
+void host_vk_image_transfer_source(VkCommandBuffer command, struct host_vk_image *image)
+{
+	if (image->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+		barrier(command, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+}
+
 static void image_destroy(struct host_vk_image *image)
 {
 	if (image->view)
@@ -348,7 +356,8 @@ void host_vk_texture_command(const struct vk_command_texture *command)
 	info.arrayLayers = layers;
 	info.samples = VK_SAMPLE_COUNT_1_BIT;
 	info.tiling = VK_IMAGE_TILING_OPTIMAL;
-	info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+	/* (transfer source too: the port's loading picture is blitted into the swapchain) */
+	info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 	if (!HOST_VK_CHECK(vkCreateImage(B.device, &info, NULL, &image->image)))

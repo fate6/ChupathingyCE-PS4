@@ -1135,6 +1135,7 @@ static void command_present(const struct vk_command_present *command)
 	/* the next frame starts with nothing bound (the guest tells the host its targets again) */
 	B.color = B.depth = NULL;
 	host_vk_present_blank(command->blank != 0);
+	host_vk_present_picture(command->picture, command->picture_width, command->picture_height);
 	if (back_buffer && !B.dead)
 		image = host_vk_present_record(cmd, back_buffer);
 	else

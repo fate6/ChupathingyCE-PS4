@@ -399,6 +399,9 @@ void xgpu_vulkan_texture_rows(unsigned int name, unsigned long top, unsigned lon
 void xgpu_vulkan_texture_delete(unsigned int name);
 /* the port's loading screen is up: the presented frame is black (d3d8_vk.inl) */
 void xgpu_vulkan_picture_blank(void);
+/* the port's loading screen's picture (RGBA texels, top row first): shown as the
+frame, letterboxed to its shape (d3d8_vk.inl) */
+void xgpu_vulkan_picture(const unsigned char *rgba, long width, long height);
 #endif
 #ifdef HALO_BGFX
 /* display.renderer is "bgfx": the bgfx test backend draws instead of OpenGL

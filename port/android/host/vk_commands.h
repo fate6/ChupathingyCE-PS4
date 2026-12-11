@@ -111,6 +111,9 @@ struct vk_command_present
 	/* the port's loading screen is up (the game draws it through the port's own
 	picture path): show the cleared black frame, not the game's last one */
 	uint32_t blank;
+	/* the loading screen's picture, an image the game made (VK_COMMAND_TEXTURE): shown
+	letterboxed in place of the back buffer; 0 for none */
+	uint32_t picture, picture_width, picture_height;
 };
 
 /* ---------- data (phase 3)

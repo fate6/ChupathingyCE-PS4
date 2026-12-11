@@ -458,10 +458,19 @@ static void extent_check(void)
 /* ---------- presenting */
 
 static int present_blank;
+/* the loading screen's picture for the next record, an image the game made */
+static uint32_t present_picture, present_picture_width, present_picture_height;
 
 void host_vk_present_blank(int blank)
 {
 	present_blank = blank;
+}
+
+void host_vk_present_picture(uint32_t id, uint32_t width, uint32_t height)
+{
+	present_picture = id;
+	present_picture_width = width;
+	present_picture_height = height;
 }
 
 uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *back_buffer)
@@ -475,6 +484,16 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 	VkImageBlit blit;
 	int attempt, acquired = 0;
 	int64_t width, height, x, y;
+	struct host_vk_image *picture;
+	VkImage source_image;
+	uint32_t source_width, source_height;
+
+	/* (the loading screen's picture, or the back buffer) */
+	picture = present_picture ? host_vk_image_get(present_picture) : NULL;
+	if (present_picture && !picture)
+		present_blank = 1;
+	present_picture = 0;
+	present_picture_width = present_picture_height = 0;
 
 	if (!ensure_swapchain())
 	{
@@ -535,9 +554,23 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 		return UINT32_MAX;
 	image = B.chain.images[index];
 
-	/* the back buffer is read by the blit; the image is cleared black (the bars) and the picture blitted into it, the
-	letterbox as d3d8_gl.c's Present works it out: the window's width, or its height, whichever the picture's shape fits */
-	host_vk_target_transition(command, back_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+	/* the back buffer (or the loading screen's picture) is read by the blit; the image is cleared black (the bars) and
+	the picture blitted into it, the letterbox as d3d8_gl.c's Present works it out: the window's width, or its height,
+	whichever the picture's shape fits */
+	if (picture)
+	{
+		source_image = picture->image;
+		source_width = picture->width;
+		source_height = picture->height;
+		host_vk_image_transfer_source(command, picture);
+	}
+	else
+	{
+		source_image = back_buffer->image;
+		source_width = back_buffer->key.pixel_width;
+		source_height = back_buffer->key.pixel_height;
+		host_vk_target_transition(command, back_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+	}
 	barrier.srcAccessMask = 0;
 	barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 	barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -566,11 +599,11 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 			0, NULL);
 	}
 	width = B.chain.extent.width;
-	height = width * (int64_t)back_buffer->key.pixel_height / (int64_t)back_buffer->key.pixel_width;
+	height = width * (int64_t)source_height / (int64_t)source_width;
 	if (height > (int64_t)B.chain.extent.height)
 	{
 		height = B.chain.extent.height;
-		width = height * (int64_t)back_buffer->key.pixel_width / (int64_t)back_buffer->key.pixel_height;
+		width = height * (int64_t)source_width / (int64_t)source_height;
 	}
 	x = ((int64_t)B.chain.extent.width - width) / 2;
 	y = ((int64_t)B.chain.extent.height - height) / 2;
@@ -579,8 +612,8 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 		memset(&blit, 0, sizeof(blit));
 		blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		blit.srcSubresource.layerCount = 1;
-		blit.srcOffsets[1].x = (int32_t)back_buffer->key.pixel_width;
-		blit.srcOffsets[1].y = (int32_t)back_buffer->key.pixel_height;
+		blit.srcOffsets[1].x = (int32_t)source_width;
+		blit.srcOffsets[1].y = (int32_t)source_height;
 		blit.srcOffsets[1].z = 1;
 		blit.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 		blit.dstSubresource.layerCount = 1;
@@ -589,7 +622,7 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 		blit.dstOffsets[1].x = (int32_t)(x + width);
 		blit.dstOffsets[1].y = (int32_t)(y + height);
 		blit.dstOffsets[1].z = 1;
-		vkCmdBlitImage(command, back_buffer->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
+		vkCmdBlitImage(command, source_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image,
 			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, B.blit_filter);
 	}
 	if (host_vk_present_marker && width > 0 && height > 0 && B.chain.views[index])

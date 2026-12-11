@@ -226,6 +226,8 @@ struct host_vk_image
 void host_vk_texture_command(const struct vk_command_texture *command);
 void host_vk_texture_data_command(const struct vk_command_texture_data *command);
 void host_vk_texture_free_command(const struct vk_command_texture_free *command);
+/* the game's image is read by a transfer (a blit), outside any rendering */
+void host_vk_image_transfer_source(VkCommandBuffer command, struct host_vk_image *image);
 /* the images written since a draw last needed them are made readable (outside a rendering: ends the one open) */
 void host_vk_textures_flush(void);
 /* a frame slot's fence has passed: the images retired in it are destroyed */
@@ -326,6 +328,9 @@ nothing to present to (no swapchain, surface lost) */
 uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *back_buffer);
 /* the frame is to be shown blank (the game's loading screen is up) */
 void host_vk_present_blank(int blank);
+/* the loading screen's picture (an image the game made): the next record shows it
+letterboxed in place of the back buffer; id 0 is none */
+void host_vk_present_picture(uint32_t id, uint32_t width, uint32_t height);
 /* after the frame was submitted: presents the image acquired by host_vk_present_record */
 void host_vk_present_queue(uint32_t image_index);
 void host_vk_present_destroy(void);

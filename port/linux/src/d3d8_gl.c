@@ -7751,9 +7751,9 @@ void halo_draw_picture(const unsigned char *rgba, long width, long height)
 #ifdef HALO_VULKAN
 	if (xgpu_vulkan)
 	{
-		/* (the Vulkan renderer's loading screen: the frame is shown black;
-		d3d8_vk.inl's xgpu_vulkan_picture_blank) */
-		xgpu_vulkan_picture_blank();
+		/* (the Vulkan renderer's loading screen: the picture as an image the
+		present shows, d3d8_vk.inl's xgpu_vulkan_picture) */
+		xgpu_vulkan_picture(rgba, width, height);
 		return;
 	}
 #endif
