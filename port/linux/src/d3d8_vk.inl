@@ -87,6 +87,8 @@ static unsigned long vk_encode_draws, vk_timing_frames;
 /* the encoder's parts, cycles: textures, shaders, raster state, indices, vertices, uniforms */
 static unsigned long long vk_texture_cycles, vk_shader_cycles, vk_state_cycles;
 static unsigned long long vk_index_cycles, vk_vertex_cycles, vk_uniform_cycles;
+static unsigned long long vk_key_cycles, vk_hash_cycles, vk_lookup_cycles;
+static unsigned long vk_shader_hits, vk_shader_lookups;
 
 static void stream_flush(void)
 {
@@ -631,13 +633,29 @@ static uint32_t shader_handle(uint32_t stage, uint64_t hash, const struct vertex
 /* the shaders a draw needs, as d3d8_gl.c's prepare_draw chooses them, asked for from the backend (and sent when it lacks
 them). FALSE if there is no program to draw with. The handles are 0 while a shader is queued or compiling (the draw is
 skipped). key is the pixel shader's, made already (pixel_key_make, then textures_make). */
+/* the handles of a pixel key and vertex program: the same material draws many
+times, and the handles never change once their shaders are made */
+#define SHADER_CACHE_ENTRIES 256
+
+struct shader_cache_entry
+{
+	uint64_t vertex_hash, pixel_hash;
+	uint32_t vertex, pixel;
+	unsigned char valid;
+};
+
+static struct shader_cache_entry shader_cache[SHADER_CACHE_ENTRIES];
+
 static BOOL draw_shaders(BOOL immediate, const struct nv2a_pixel_shader_key *key, unsigned long *mask_out, uint32_t *vertex,
 	uint32_t *pixel)
 {
 	struct vertex_shader_object *program = current_program();
+	struct shader_cache_entry *entry;
 	unsigned long mask;
 	uint32_t generator = VK_SHADER_GENERATOR_VERSION;
-	uint64_t hash;
+	uint64_t vertex_hash, pixel_hash;
+	unsigned slot;
+	unsigned long long at;
 
 	*vertex = *pixel = 0;
 	if (!program || !device.vertex_shader || !program->instructions)
@@ -654,17 +672,39 @@ static BOOL draw_shaders(BOOL immediate, const struct nv2a_pixel_shader_key *key
 		program->vk_program_hash = vk_hash_mix(vk_hash_init(), &count, sizeof(count));
 		program->vk_program_hash = vk_hash_mix(program->vk_program_hash, program->instructions, count * 4 * sizeof(DWORD));
 	}
+	at = vk_cycles();
 	{
 		uint32_t mask32 = (uint32_t)mask;
 
-		hash = vk_hash_mix(vk_hash_init(), &generator, sizeof(generator));
-		hash = vk_hash_mix(hash, &program->vk_program_hash, sizeof(program->vk_program_hash));
-		hash = vk_hash_mix(hash, &mask32, sizeof(mask32));
+		vertex_hash = vk_hash_mix(vk_hash_init(), &generator, sizeof(generator));
+		vertex_hash = vk_hash_mix(vertex_hash, &program->vk_program_hash, sizeof(program->vk_program_hash));
+		vertex_hash = vk_hash_mix(vertex_hash, &mask32, sizeof(mask32));
+		pixel_hash = vk_hash_mix(vk_hash_init(), &generator, sizeof(generator));
+		pixel_hash = vk_hash_mix(pixel_hash, key, sizeof(*key));
 	}
-	*vertex = shader_handle(VK_SHADER_STAGE_VERTEX, hash, program, mask, NULL);
-	hash = vk_hash_mix(vk_hash_init(), &generator, sizeof(generator));
-	hash = vk_hash_mix(hash, key, sizeof(*key));
-	*pixel = shader_handle(VK_SHADER_STAGE_PIXEL, hash, NULL, 0, key);
+	vk_hash_cycles += vk_cycles() - at;
+	slot = (unsigned)((vertex_hash ^ pixel_hash) & (SHADER_CACHE_ENTRIES - 1));
+	entry = &shader_cache[slot];
+	vk_shader_lookups++;
+	if (entry->valid && entry->vertex_hash == vertex_hash && entry->pixel_hash == pixel_hash)
+	{
+		vk_shader_hits++;
+		*vertex = entry->vertex;
+		*pixel = entry->pixel;
+		return TRUE;
+	}
+	at = vk_cycles();
+	*vertex = shader_handle(VK_SHADER_STAGE_VERTEX, vertex_hash, program, mask, NULL);
+	*pixel = shader_handle(VK_SHADER_STAGE_PIXEL, pixel_hash, NULL, 0, key);
+	vk_lookup_cycles += vk_cycles() - at;
+	if (*vertex && *pixel)
+	{
+		entry->vertex_hash = vertex_hash;
+		entry->pixel_hash = pixel_hash;
+		entry->vertex = *vertex;
+		entry->pixel = *pixel;
+		entry->valid = 1;
+	}
 	return TRUE;
 }
 
@@ -1391,6 +1431,7 @@ struct texture_cache_entry
 
 #define TEXTURE_CACHE_ENTRIES 256
 static struct texture_cache_entry texture_cache[TEXTURE_CACHE_ENTRIES];
+static unsigned long texture_cache_hits, texture_cache_lookups;
 
 static void texture_key_make(struct texture_cache_key *key);
 static int texture_cache_get(const struct texture_cache_key *key, struct vk_draw_texture *textures,
@@ -1570,6 +1611,8 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 	memset(&record, 0, sizeof(record));
 	at = vk_cycles();
 	pixel_key_make(&key);
+	vk_key_cycles += vk_cycles() - at;
+	at = vk_cycles();
 	textures_make(&record, &key, texture_scale);
 	vk_texture_cycles += vk_cycles() - at;
 	at = vk_cycles();
@@ -1844,19 +1887,25 @@ static void vk_present(void)
 				100.0 - 100.0 * (encode + handover) / frame, vk_encode_draws);
 			if (encode > 0.0)
 			{
+				double key_c = (double)vk_key_cycles;
 				double textures = (double)vk_texture_cycles;
 				double shaders = (double)vk_shader_cycles;
+				double hash = (double)vk_hash_cycles;
+				double lookup = (double)vk_lookup_cycles;
 				double state = (double)vk_state_cycles;
 				double indices = (double)vk_index_cycles;
 				double vertices = (double)vk_vertex_cycles;
 				double uniforms = (double)vk_uniform_cycles;
-				double write = encode - (textures + shaders + state + indices + vertices + uniforms);
+				double write = encode - (key_c + textures + shaders + state + indices + vertices + uniforms);
 
-				platform_log("vk encode: textures %.1f%%, shaders %.1f%%, state %.1f%%, indices %.1f%%, "
-					"vertices %.1f%%, uniforms %.1f%%, write %.1f%% (of encode)",
-					100.0 * textures / encode, 100.0 * shaders / encode, 100.0 * state / encode,
+				platform_log("vk encode: key %.1f%%, textures %.1f%%, shaders %.1f%% (hash %.1f%%, lookup %.1f%%), "
+					"state %.1f%%, indices %.1f%%, vertices %.1f%%, uniforms %.1f%%, write %.1f%% (of encode)",
+					100.0 * key_c / encode, 100.0 * textures / encode, 100.0 * shaders / encode,
+					100.0 * hash / encode, 100.0 * lookup / encode, 100.0 * state / encode,
 					100.0 * indices / encode, 100.0 * vertices / encode, 100.0 * uniforms / encode,
 					100.0 * write / encode);
+				platform_log("vk cache: textures %lu hits of %lu, shaders %lu of %lu",
+					texture_cache_hits, texture_cache_lookups, vk_shader_hits, vk_shader_lookups);
 			}
 			platform_log("vk mirror: %lu refs (%lu KB), %lu streamed (%lu KB); %lu uploads (%lu KB)",
 				vk_mirror_refs, vk_mirror_ref_bytes / 1024, vk_stream_refs, vk_stream_bytes / 1024,
@@ -1867,6 +1916,9 @@ static void vk_present(void)
 		vk_encode_draws = 0;
 		vk_texture_cycles = vk_shader_cycles = vk_state_cycles = 0;
 		vk_index_cycles = vk_vertex_cycles = vk_uniform_cycles = 0;
+		vk_key_cycles = vk_hash_cycles = vk_lookup_cycles = 0;
+		vk_shader_hits = vk_shader_lookups = 0;
+		texture_cache_hits = texture_cache_lookups = 0;
 		vk_mirror_refs = vk_stream_refs = vk_mirror_upload_count = 0;
 		vk_mirror_upload_bytes = vk_mirror_ref_bytes = vk_stream_bytes = 0;
 	}
@@ -1987,6 +2039,7 @@ static int texture_cache_get(const struct texture_cache_key *key, struct vk_draw
 	struct texture_cache_entry *entry = &texture_cache[texture_cache_hash(key)];
 	int stage;
 
+	texture_cache_lookups++;
 	if (!entry->valid || memcmp(&entry->key, key, sizeof(*key)))
 		return 0;
 	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
@@ -2007,6 +2060,7 @@ static int texture_cache_get(const struct texture_cache_key *key, struct vk_draw
 	pkey->text_fields = entry->text_fields;
 	pkey->coverage_alpha = entry->coverage_alpha;
 	pkey->point_threshold = entry->point_threshold;
+	texture_cache_hits++;
 	return 1;
 }
 

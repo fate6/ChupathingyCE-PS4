@@ -729,8 +729,25 @@ else VK_NULL_HANDLE (the draw is skipped, counted). B.lock is held. */
 static void compile_pipeline_item(struct pipeline *pipeline);
 static void pipeline_unqueue(struct pipeline *pipeline);
 
+/* the pipeline for a draw's handles and state: the guest draws the same
+material many times, and the hash lookup and the mutex need not run again */
+#define PIPELINE_CACHE_ENTRIES 128
+
+struct pipeline_cache_entry
+{
+	uint32_t vertex, pixel;
+	uint64_t state_hash;
+	struct vk_pipeline_state state;
+	VkPipeline pipeline;
+	unsigned char valid;
+};
+
+static struct pipeline_cache_entry pipeline_cache[PIPELINE_CACHE_ENTRIES];
+
 VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, const struct vk_pipeline_state *state)
 {
+	unsigned cache_slot;
+	struct pipeline_cache_entry *cache_entry;
 	struct shader *vertex, *pixel;
 	struct pipeline *pipeline;
 	uint64_t state_hash;
@@ -745,6 +762,15 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 		return VK_NULL_HANDLE;
 	}
 	state_hash = state_hash_of(state);
+	cache_slot = (unsigned)((state_hash ^ (uint64_t)vertex_handle * 31 ^ (uint64_t)pixel_handle * 17) &
+		(PIPELINE_CACHE_ENTRIES - 1));
+	cache_entry = &pipeline_cache[cache_slot];
+	if (cache_entry->valid && cache_entry->vertex == vertex_handle && cache_entry->pixel == pixel_handle &&
+		cache_entry->state_hash == state_hash && !memcmp(&cache_entry->state, state, sizeof(*state)))
+	{
+		B.counts.draws_ready++;
+		return cache_entry->pipeline;
+	}
 	pthread_mutex_lock(&S.lock);
 	vertex = S.handles[vertex_handle - 1];
 	pixel = S.handles[pixel_handle - 1];
@@ -817,6 +843,12 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 	{
 		B.counts.draws_ready++;
 		ready = pipeline->pipeline;
+		cache_entry->vertex = vertex_handle;
+		cache_entry->pixel = pixel_handle;
+		cache_entry->state_hash = state_hash;
+		cache_entry->state = *state;
+		cache_entry->pipeline = ready;
+		cache_entry->valid = 1;
 	}
 	else
 		B.counts.draws_skipped_pipeline++;
