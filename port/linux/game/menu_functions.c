@@ -11307,6 +11307,10 @@ void pc_menu_game_data_function_invoke(
 		gametype_engine_name(widget);
 	else if (!strcmp(name, "mp prof vehicles update"))
 		vehicles_update(widget);
+	else if (!strcmp(name, "port nothing"))
+	{
+		/* (a press the menus take and do nothing with: the PS4 main menu's B) */
+	}
 	else if (!strcmp(name, "port lobby preview update"))
 		preview_update(widget);
 	else if (!strcmp(name, "port lobby update"))
