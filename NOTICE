@@ -1,0 +1,18 @@
+NOTICE
+
+Unofficial fan project. Not affiliated with, endorsed by, or sponsored by Microsoft Corporation,
+343 Industries, Halo Studios, or Sony Interactive Entertainment.
+
+Halo: Combat Evolved, Halo, Master Chief and related marks and characters are trademarks and
+copyright of Microsoft Corporation. This project is a non-commercial fan work; the game's content
+is used under Microsoft's Game Content Usage Rules (https://www.xbox.com/en-US/developers/rules).
+
+No game data is distributed here. Neither this repository nor its packages contain maps, the disc's
+files, or any other part of the game: the player supplies their own copy of Halo: Combat Evolved,
+and the port runs it from the player's console.
+
+The home screen's icon and background under eboot/scripts/art are fan-made renders of the character
+(not extracted from the game), credited in eboot/CREDITS.md.
+
+Licenses: the game tree is GPL-3.0 (ChupathingyCE, see LICENSE). The PS4 eboot, its host layer and
+scripts under eboot/ are AGPL-3.0 (see eboot/LICENSE), from OpenCE-PS4.

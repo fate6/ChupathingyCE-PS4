@@ -18,5 +18,7 @@ out/
 private/
 # the home screen art's sources: your game's (scripts/make-art.py)
 art/
+# (but the fallback icon pair ships: fan renders, credited in CREDITS.md)
+!scripts/art/
 # your console captures
 clips/
