@@ -9,10 +9,10 @@ tools/delta_menu_art.py). -->
 <menus>
 	<widget name="chupathingy/main_menu" width="640" height="480" flags="pass_unhandled_to_focused_child">
 		<on event="created" run="main menu intialize" label="ring_loop"/>
-		<on event="back" open="chupathingy/quit_screen"/>
-		<on event="b" open="chupathingy/quit_screen"/>
+		<on event="back" open="chupathingy/quit_screen" platform="desktop android switch console x360 wiiu"/>
+		<on event="b" open="chupathingy/quit_screen" platform="desktop android switch console x360 wiiu"/>
 		<child widget="main_menu/halo_logo" y="28" platform="console"/>
-		<child widget="chupathingy/main_menu_logo" y="28" platform="desktop android switch"/>
+		<child widget="chupathingy/main_menu_logo" y="28" platform="desktop android switch ps4"/>
 		<child widget="chupathingy/main_menu_list"/>
 		<child widget="main_menu/build_number" x="450" y="400"/>
 	</widget>
@@ -21,10 +21,10 @@ tools/delta_menu_art.py). -->
 	display.duct_tape_logo keeps it; "port duct tape logo", menu_functions.c.
 	duct_tape__0.png is the tape of chupathingy.org's logo alone, cut out
 	where it covers the Halo logo) -->
-	<bitmap name="chupathingy/main_menu/duct_tape" platform="desktop android switch">
+	<bitmap name="chupathingy/main_menu/duct_tape" platform="desktop android switch ps4">
 		<frame png="chupathingy/main_menu/duct_tape__0.png" width="640" height="256"/>
 	</bitmap>
-	<widget name="chupathingy/main_menu_logo" controller="1" width="640" height="256" platform="desktop android switch">
+	<widget name="chupathingy/main_menu_logo" controller="1" width="640" height="256" platform="desktop android switch ps4">
 		<data input="port duct tape logo"/>
 		<widget name="chupathingy/main_menu_logo_halo" width="640" height="256" bitmap="main_menu/halo_logo"/>
 		<widget name="chupathingy/main_menu_logo_tape" width="640" height="256" bitmap="chupathingy/main_menu/duct_tape"/>
