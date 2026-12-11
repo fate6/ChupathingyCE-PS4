@@ -10,7 +10,8 @@ byte-for-byte identical to what the matching MSVC build compiles.
 #ifndef __HALO_LINUX_PREFIX_H
 #define __HALO_LINUX_PREFIX_H
 
-#if !defined(__i386__) && !defined(__arm__) && !defined(HALO_ANDROID) && !defined(HALO_64BIT)
+#if !defined(__i386__) && !defined(__arm__) && !defined(HALO_ANDROID) && !defined(HALO_64BIT) && \
+    !defined(HALO_X32_GUEST)
 #error the Linux port targets 32-bit x86 or ARM: game data structures assume 32-bit pointers
 #endif
 

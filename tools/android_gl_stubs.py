@@ -16,7 +16,10 @@ guest wrapper that widens such arguments and calls an import named
 hostgl_<function>, which the host resolves to the real entry point. Functions
 returning a string go through host_gl_get_string instead.
 
-Usage: android_gl_stubs.py gl.h gl32.h gl2ext.h output.c imports.list
+Usage: android_gl_stubs.py [--integer-registers N] gl.h gl32.h gl2ext.h output.c imports.list
+
+--integer-registers: the integer argument registers of the guest's ABI (default 8,
+as arm64 and x86-64 have; x32 has 6), beyond which arguments go on the stack.
 """
 
 import re
@@ -55,7 +58,17 @@ def split_parameter(param: str):
 
 
 def main():
-    gl_header, gl32, gl2ext, output, imports = sys.argv[1:6]
+    global INTEGER_REGISTER_COUNT
+    arguments = sys.argv[1:]
+    if arguments and arguments[0] == "--integer-registers":
+        if len(arguments) < 3:
+            raise SystemExit("android_gl_stubs.py: --integer-registers needs a count, then the five paths")
+        INTEGER_REGISTER_COUNT = int(arguments[1])
+        arguments = arguments[2:]
+    if len(arguments) != 5:
+        raise SystemExit("usage: android_gl_stubs.py [--integer-registers N] gl.h gl32.h gl2ext.h output.c "
+                         "imports.list")
+    gl_header, gl32, gl2ext, output, imports = arguments
     functions = android_functions(gl_header)
     protos = prototypes(gl32, gl2ext)
     out = [
