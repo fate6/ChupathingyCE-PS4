@@ -136,7 +136,7 @@ their handlers open opens.
 #if defined(HALO_GAME_BROWSER) && !defined(HALO_CONSOLE_NO_DELTA_PROFILE)
 #include "halo_profile_screen.h"
 #endif
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 #include "duct_tape_logo.h"
 #endif
 
@@ -3014,7 +3014,7 @@ static void chupathingy_settings_picture(struct widget_instance *picture)
 	}
 }
 
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 /* ---------- the Chupathingy main menu's logo, taped over (duct_tape_logo.h):
 the Konami code on the main menu swaps it, display.duct_tape_logo keeps it */
 
@@ -11343,7 +11343,7 @@ void pc_menu_game_data_function_invoke(
 		profile_gamepad_layout(widget);
 	else if (!strcmp(name, "chupathingy settings picture"))
 		chupathingy_settings_picture(widget);
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 	else if (!strcmp(name, "port duct tape logo"))
 		duct_tape_logo_update(widget);
 #endif

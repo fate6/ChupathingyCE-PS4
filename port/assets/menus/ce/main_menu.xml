@@ -12,8 +12,8 @@
 	</widget>
 	<widget name="main_menu/main_menu" width="640" height="480" flags="pass_unhandled_to_focused_child">
 		<on event="created" run="main menu intialize" label="ring_loop"/>
-		<on event="back" open="main_menu/quit_select/quit_screen" platform="desktop android switch console x360 wiiu"/>
-		<on event="b" open="main_menu/quit_select/quit_screen" platform="desktop android switch console x360 wiiu"/>
+		<on event="back" open="main_menu/quit_select/quit_screen" platform="desktop android switch x360 wiiu"/>
+		<on event="b" open="main_menu/quit_select/quit_screen" platform="desktop android switch x360 wiiu"/>
 		<child widget="main_menu/halo_logo" y="28"/>
 		<child widget="main_menu/main_menu_select_list"/>
 		<child widget="main_menu/build_number" x="450" y="400"/>

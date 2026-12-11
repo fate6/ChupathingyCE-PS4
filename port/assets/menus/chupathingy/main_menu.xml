@@ -9,8 +9,8 @@ tools/delta_menu_art.py). -->
 <menus>
 	<widget name="chupathingy/main_menu" width="640" height="480" flags="pass_unhandled_to_focused_child">
 		<on event="created" run="main menu intialize" label="ring_loop"/>
-		<on event="back" open="chupathingy/quit_screen" platform="desktop android switch console x360 wiiu"/>
-		<on event="b" open="chupathingy/quit_screen" platform="desktop android switch console x360 wiiu"/>
+		<on event="back" open="chupathingy/quit_screen" platform="desktop android switch x360 wiiu"/>
+		<on event="b" open="chupathingy/quit_screen" platform="desktop android switch x360 wiiu"/>
 		<child widget="main_menu/halo_logo" y="28" platform="console"/>
 		<child widget="chupathingy/main_menu_logo" y="28" platform="desktop android switch ps4"/>
 		<child widget="chupathingy/main_menu_list"/>

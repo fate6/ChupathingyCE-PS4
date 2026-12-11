@@ -705,7 +705,7 @@ struct widget_instance;
 /* port: Controller Buttons asking for a button (menu_functions.c) */
 boolean pc_menu_controller_capture(void);
 #endif
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 /* port: the Konami code on the Chupathingy main menu (menu_functions.c): a
 controller's press, whether the menu should not get it; and the keyboard's
 B and A letters, each frame */
@@ -11564,7 +11564,7 @@ void process_ui_widgets(
 	boolean pause_pressed;
 	boolean modal_widget_active[MAXIMUM_NUMBER_OF_LOCAL_PLAYERS];
 	long widget_index;
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 	boolean konami_on_main_menu;
 #endif
 
@@ -11768,7 +11768,7 @@ void process_ui_widgets(
 
 		return;
 	}
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 	/* port: the Konami code on the Chupathingy main menu, the keyboard's B
 	and A letters (menu_functions.c: the logo's duct tape) */
 	konami_on_main_menu = main_menu_screen_is_active() && pc_menus_chupathingy();
@@ -11824,7 +11824,7 @@ void process_ui_widgets(
 			{
 				do
 				{
-#if !defined(HALO_CONSOLE) && !defined(HALO_XBOX_CONSOLE)
+#if (!defined(HALO_CONSOLE) || defined(HALO_PS4)) && !defined(HALO_XBOX_CONSOLE)
 					/* port: the code's presses, seen first; its B and A
 					kept from the menu (B would ask to quit, A open a row) */
 					if (konami_on_main_menu &&
