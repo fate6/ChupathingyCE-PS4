@@ -77,7 +77,8 @@ SCREENS = {
         # Resolution's, port/linux/game/menu_functions.c showing the one the
         # display mode chosen uses; Android's resolution and anti-aliasing in
         # the desktop's; the consoles' frame rate in the others')
-        "same_place": ["display.window_size", "resolution_android", "anti_aliasing_android", "max_fps_console"],
+        "same_place": ["display.window_size", "resolution_android", "anti_aliasing_android", "anti_aliasing_ps4",
+                       "max_fps_console"],
         "rows": [
             ("DISPLAY MODE:", "display.mode",
              [("FULLSCREEN", "fullscreen"), ("BORDERLESS", "borderless"), ("WINDOWED", "windowed")],
@@ -95,8 +96,8 @@ SCREENS = {
             # port/linux/src/d3d8_gl.c)
             ("RESOLUTION:", "display.resolution_limit",
              [("480 (XBOX)", "480"), ("720", "720"), ("900", "900"), ("1080", "1080"), ("NATIVE", "native")],
-             "Higher is sharper, but uses more battery.",
-             "android", "resolution_android"),
+             "Higher is sharper, but uses more of the GPU.",
+             "android ps4", "resolution_android"),
             # (display.vsync and tuning.present_mode as one row:
             # port/linux/game/menu_functions.c's setting_text and setting_write,
             # port_config.c's config_vsync_shown; ADAPTIVE, the last, left out
@@ -131,6 +132,11 @@ SCREENS = {
              [("OFF", "off"), ("FXAA", "fxaa"), ("MSAA 2X", "msaa2x"), ("MSAA 4X", "msaa4x")],
              "Smooth jagged edges.",
              "android", "anti_aliasing_android"),
+            # (the PS4's Vulkan renderer does MSAA, not FXAA; 8x is a CPU no more than 2x)
+            ("ANTI-ALIASING:", "display.anti_aliasing",
+             [("OFF", "off"), ("MSAA 2X", "msaa2x"), ("MSAA 4X", "msaa4x"), ("MSAA 8X", "msaa8x")],
+             "Smooth jagged edges.",
+             "ps4", "anti_aliasing_ps4"),
             # (display.preset: port_config.c's config_presets_apply sets the
             # shadows, lights, HUD, scoreboard and performance rows again;
             # CUSTOM shows once one is the player's own, and choosing it

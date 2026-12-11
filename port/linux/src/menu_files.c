@@ -394,7 +394,7 @@ the Chupathingy menus without the desktop's extras, and each of them has a
 name of its own too (HALO_CONSOLE_MENU_PLATFORM: halo_console_features.h) */
 static int platform_name_here(const char *name, size_t length, int *known)
 {
-	static const char *const names[] = { "desktop", "android", "switch", "console", "x360", "wiiu" };
+	static const char *const names[] = { "desktop", "android", "switch", "console", "x360", "wiiu", "ps4" };
 	const char *here[2] = { NULL, NULL };
 	size_t index;
 
@@ -403,8 +403,14 @@ static int platform_name_here(const char *name, size_t length, int *known)
 #elif defined(HALO_ANDROID)
 	here[0] = "android";
 #elif defined(HALO_CONSOLE_MENU_PLATFORM)
+#ifdef HALO_PS4
+	/* (the PS4 picks its rows itself: the 360's and Wii U's "console" set has
+	the frame rate and V-Sync fixed, which the PS4 shows differently) */
+	here[0] = HALO_CONSOLE_MENU_PLATFORM;
+#else
 	here[0] = "console";
 	here[1] = HALO_CONSOLE_MENU_PLATFORM;
+#endif
 #else
 	here[0] = "desktop";
 #endif

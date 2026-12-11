@@ -593,10 +593,10 @@ compile lines: source/cseries/xbox_address.h).
 #define __HALO_CONSOLE_FEATURES_H
 
 #ifdef HALO_PS4
-/* (the Chupathingy menus without the desktop's extras: the settings rows marked
-for the consoles, and the prompts' buttons from ui.map's own pictures where no
-overlay draws them; "console" is a name menu_files.c knows) */
-#define HALO_CONSOLE_MENU_PLATFORM "console"
+/* (the Chupathingy menus without the desktop's extras: the rows marked "ps4",
+and the prompts' buttons from ui.map's own pictures where no overlay draws them;
+menu_files.c knows the name) */
+#define HALO_CONSOLE_MENU_PLATFORM "ps4"
 #endif
 
 #ifdef HALO_SWITCH_CONSOLE
