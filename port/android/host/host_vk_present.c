@@ -457,6 +457,13 @@ static void extent_check(void)
 
 /* ---------- presenting */
 
+static int present_blank;
+
+void host_vk_present_blank(int blank)
+{
+	present_blank = blank;
+}
+
 uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *back_buffer)
 {
 	static unsigned frames_since_check;
@@ -567,7 +574,7 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 	}
 	x = ((int64_t)B.chain.extent.width - width) / 2;
 	y = ((int64_t)B.chain.extent.height - height) / 2;
-	if (width > 0 && height > 0)
+	if (width > 0 && height > 0 && !present_blank)
 	{
 		memset(&blit, 0, sizeof(blit));
 		blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;

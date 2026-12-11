@@ -7748,6 +7748,15 @@ void halo_draw_picture(const unsigned char *rgba, long width, long height)
 	static long texture_width, texture_height;
 	struct render_target_entry *back_buffer;
 
+#ifdef HALO_VULKAN
+	if (xgpu_vulkan)
+	{
+		/* (the Vulkan renderer's loading screen: the frame is shown black;
+		d3d8_vk.inl's xgpu_vulkan_picture_blank) */
+		xgpu_vulkan_picture_blank();
+		return;
+	}
+#endif
 	if (!device.gl_ready || !rgba || width <= 0 || height <= 0)
 		return;
 	back_buffer = render_target_get(&device.back_buffer);

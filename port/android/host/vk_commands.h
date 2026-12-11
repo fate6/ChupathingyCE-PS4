@@ -108,6 +108,9 @@ struct vk_command_present
 {
 	struct vk_command_header header;
 	struct vk_surface back_buffer;
+	/* the port's loading screen is up (the game draws it through the port's own
+	picture path): show the cleared black frame, not the game's last one */
+	uint32_t blank;
 };
 
 /* ---------- data (phase 3)

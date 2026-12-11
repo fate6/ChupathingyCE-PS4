@@ -1599,6 +1599,16 @@ static void vk_clear(DWORD count, const D3DRECT *rectangles, DWORD flags, D3DCOL
 static void vk_textures_frame(void);
 
 /* the frame's end: the back buffer shown, the stream handed over, the next frame started with nothing bound and no data */
+static BOOL vk_blank_frame;
+
+/* the port's loading screen (loading_screen.c) draws through the port's
+picture path (halo_draw_picture): with Vulkan the frame it is over is shown
+black instead of leaving the game's last frame up */
+void xgpu_vulkan_picture_blank(void)
+{
+	vk_blank_frame = TRUE;
+}
+
 static void vk_present(void)
 {
 	struct vk_command_present *command;
@@ -1615,6 +1625,8 @@ static void vk_present(void)
 #endif
 	command = stream_command(VK_COMMAND_PRESENT, sizeof(*command));
 	surface_describe(&device.back_buffer, FALSE, &command->back_buffer, scale);
+	command->blank = vk_blank_frame ? 1 : 0;
+	vk_blank_frame = FALSE;
 	stream_flush();
 	stats_log_frame_shown();
 	/* (the frame's end as every renderer's: display.max_fps's clock with

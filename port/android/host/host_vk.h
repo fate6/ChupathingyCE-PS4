@@ -324,6 +324,8 @@ void host_vk_surface_lost(const char *where);
 and records the blit of the back buffer into it. Returns the image's index, or UINT32_MAX when there is
 nothing to present to (no swapchain, surface lost) */
 uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *back_buffer);
+/* the frame is to be shown blank (the game's loading screen is up) */
+void host_vk_present_blank(int blank);
 /* after the frame was submitted: presents the image acquired by host_vk_present_record */
 void host_vk_present_queue(uint32_t image_index);
 void host_vk_present_destroy(void);
