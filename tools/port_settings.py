@@ -122,7 +122,7 @@ SCREENS = {
             # #1675)
             ("FRAME RATE:", "display.max_fps", [("30 (XBOX)", "30"), ("DISPLAY", "0")],
              "30 is the Xbox's. Display is the TV's, smoothed.",
-             CONSOLE, "max_fps_console"),
+             "x360 wiiu", "max_fps_console"),
             ("ANTI-ALIASING:", "display.anti_aliasing",
              [("OFF", "off"), ("FXAA", "fxaa"), ("SMAA", "smaa"), ("SSAA 2X", "ssaa2x"), ("MSAA 2X", "msaa2x"),
               ("MSAA 4X", "msaa4x"), ("MSAA 8X", "msaa8x")],
