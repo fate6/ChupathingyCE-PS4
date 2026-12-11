@@ -1679,15 +1679,30 @@ float ui_overlay_button(int button, float size, float x, float y, unsigned int c
 
 /* the button's name ("A", "LB", ...) for a build that cannot draw its picture
 (the Vulkan overlay is not drawn yet): the settings' prompts write it in place
-of the icon */
+of the icon. A PlayStation pad's face buttons have no name in the table (they
+are drawn as their shapes): the shapes' characters stand in */
 const char *ui_overlay_button_label(int button)
 {
-	int style, flat;
+	static const char *const playstation_shapes[4] = { "\xC3\x97", "\xE2\x97\x8B", "\xE2\x96\xA1", "\xE2\x96\xB3" };
+	static const char *const playstation_ascii[4] = { "X", "O", "[]", "^" };
+	const char *label;
+	int device, index;
 
 	if (button < 0 || button >= NUMBER_OF_UI_BUTTONS)
 		return "";
-	button_settings(&style, &flat);
-	return pill_label(style_scheme(style), button);
+	{
+		int style, flat;
+
+		button_settings(&style, &flat);
+		device = style_scheme(style);
+	}
+	label = pill_label(device, button);
+	if (*label || device != PROMPT_SCHEME_PLAYSTATION || button > UI_BUTTON_Y)
+		return label;
+	index = button;
+	if (posix_ui_font_has(POSIX_UI_FONT_MENU, 0x00D7) && posix_ui_font_has(POSIX_UI_FONT_MENU, 0x25CB))
+		return playstation_shapes[index];
+	return playstation_ascii[index];
 }
 
 float ui_overlay_hud_button_width(int button, float size)
