@@ -14,7 +14,7 @@ game's dynamic buffers are never offered: those are rewritten every frame.
 #define __D3D8_MIRROR_H
 
 /* the one host buffer the ranges live in; the guest's offsets into it */
-#define HALO_MIRROR_ARENA_SIZE (128UL * 1024 * 1024)
+#define HALO_MIRROR_ARENA_SIZE (512UL * 1024 * 1024)
 
 /* [address, address + size) as a mirror range: its offset in the arena, and
 whether the caller must send its bytes first (halo_mirror_uploaded after);

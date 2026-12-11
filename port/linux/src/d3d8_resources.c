@@ -72,8 +72,14 @@ int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *
 
 			if (at + size > HALO_MIRROR_ARENA_SIZE)
 			{
-				if (said++ < 20)
-					platform_log("mirror: range %lx+%lx does not fit, streamed", address, size);
+				static int full_said;
+
+				if (!full_said)
+				{
+					full_said = 1;
+					platform_log("mirror: the arena is full (%lu of %lu bytes); later ranges stream",
+						mirror_arena_used, (unsigned long)HALO_MIRROR_ARENA_SIZE);
+				}
 				return 0;
 			}
 			mirror_arena_used = at + size;
