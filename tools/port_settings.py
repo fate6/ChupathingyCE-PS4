@@ -47,11 +47,11 @@ INSTALL_UPDATE = Action("INSTALL UPDATE:", "install_update", "port update instal
 
 # A row's platform: None for every platform, else the names it is on,
 # separated by spaces (port/linux/src/menu_files.c): "desktop", "android",
-# "switch", and "console" for the Xbox 360 and the Wii U, which show the
-# Chupathingy menus without the desktop's extras. A row the consoles leave
-# out (a setting they do not have, or one the console decides) is on
-# NOT_CONSOLE. The consoles' rows are packed with no gaps where the others'
-# would be (_console_places).
+# "switch", and "console" for the consoles, which show the Chupathingy menus
+# without the desktop's extras: the Xbox 360 and the Wii U ("x360 wiiu"),
+# and the PS4 ("ps4"). A row the consoles leave out (a setting they do not
+# have, or one the console decides) is on NOT_CONSOLE. Each console's rows
+# are packed with no gaps where the others' would be (_console_places).
 CONSOLE = "console"
 NOT_CONSOLE = "desktop android switch"
 
@@ -93,11 +93,13 @@ SCREENS = {
             ("WINDOW SIZE:", "display.window_size", [("1280 x 960", "1280x960")],
              "The size of the window.", "desktop"),
             # (the lines Android draws at, no more than the display has:
-            # port/linux/src/d3d8_gl.c)
+            # port/linux/src/d3d8_gl.c. The PS4 has no row: it draws at the
+            # display's own lines, 1080p on a base or slim (2160p on a Pro
+            # once VideoOut is 4K), the way the retail games did)
             ("RESOLUTION:", "display.resolution_limit",
              [("480 (XBOX)", "480"), ("720", "720"), ("900", "900"), ("1080", "1080"), ("NATIVE", "native")],
              "Higher is sharper, but uses more of the GPU.",
-             "android ps4", "resolution_android"),
+             "android", "resolution_android"),
             # (display.vsync and tuning.present_mode as one row:
             # port/linux/game/menu_functions.c's setting_text and setting_write,
             # port_config.c's config_vsync_shown; ADAPTIVE, the last, left out
@@ -123,20 +125,6 @@ SCREENS = {
             ("FRAME RATE:", "display.max_fps", [("30 (XBOX)", "30"), ("DISPLAY", "0")],
              "30 is the Xbox's. Display is the TV's, smoothed.",
              "x360 wiiu", "max_fps_console"),
-            ("ANTI-ALIASING:", "display.anti_aliasing",
-             [("OFF", "off"), ("FXAA", "fxaa"), ("SMAA", "smaa"), ("SSAA 2X", "ssaa2x"), ("MSAA 2X", "msaa2x"),
-              ("MSAA 4X", "msaa4x"), ("MSAA 8X", "msaa8x")],
-             "Smooth jagged edges.",
-             "desktop"),
-            ("ANTI-ALIASING:", "display.anti_aliasing",
-             [("OFF", "off"), ("FXAA", "fxaa"), ("MSAA 2X", "msaa2x"), ("MSAA 4X", "msaa4x")],
-             "Smooth jagged edges.",
-             "android", "anti_aliasing_android"),
-            # (the PS4's Vulkan renderer does MSAA, not FXAA; 8x is a CPU no more than 2x)
-            ("ANTI-ALIASING:", "display.anti_aliasing",
-             [("OFF", "off"), ("MSAA 2X", "msaa2x"), ("MSAA 4X", "msaa4x"), ("MSAA 8X", "msaa8x")],
-             "Smooth jagged edges.",
-             "ps4", "anti_aliasing_ps4"),
             # (display.preset: port_config.c's config_presets_apply sets the
             # shadows, lights, HUD, scoreboard and performance rows again;
             # CUSTOM shows once one is the player's own, and choosing it
@@ -153,6 +141,20 @@ SCREENS = {
             ("LIGHTING:", "display.lighting",
              [("XBOX", "xbox"), ("ENHANCED", "enhanced"), ("MAX", "max"), ("CUSTOM", "custom")],
              "Xbox looks like the original.", None),
+            ("ANTI-ALIASING:", "display.anti_aliasing",
+             [("OFF", "off"), ("FXAA", "fxaa"), ("SMAA", "smaa"), ("SSAA 2X", "ssaa2x"), ("MSAA 2X", "msaa2x"),
+              ("MSAA 4X", "msaa4x"), ("MSAA 8X", "msaa8x")],
+             "Smooth jagged edges.",
+             "desktop"),
+            ("ANTI-ALIASING:", "display.anti_aliasing",
+             [("OFF", "off"), ("FXAA", "fxaa"), ("MSAA 2X", "msaa2x"), ("MSAA 4X", "msaa4x")],
+             "Smooth jagged edges.",
+             "android", "anti_aliasing_android"),
+            # (the PS4's Vulkan renderer does MSAA, not FXAA; 8x is a CPU no more than 2x)
+            ("ANTI-ALIASING:", "display.anti_aliasing",
+             [("OFF", "off"), ("MSAA 2X", "msaa2x"), ("MSAA 4X", "msaa4x"), ("MSAA 8X", "msaa8x")],
+             "Smooth jagged edges.",
+             "ps4", "anti_aliasing_ps4"),
         ],
         # (rows that open a nested list in the same screen: VIEWS)
         "views": [
@@ -685,26 +687,33 @@ def _mark(base: str, view: str) -> list:
     return _widget(f"{base}/view_{view}", [("width", 1), ("height", 1)], [])
 
 
+# (the consoles' builds: the Xbox 360 and the Wii U show the same rows, and
+# the PS4 rows of its own, each packed to its own layout)
+CONSOLE_FAMILIES = (("x360 wiiu", ("x360", "wiiu")), ("ps4", ("ps4",)))
+CONSOLE_NAMES = {"console"} | {name for _, names in CONSOLE_FAMILIES for name in names}
+
+
 def _on_console(platform) -> bool:
-    return platform is None or CONSOLE in platform.split()
+    """whether the consoles show the row"""
+    return platform is None or bool(CONSOLE_NAMES & set(platform.split()))
 
 
-def _off_console(platform) -> str:
-    """the platform's names but the consoles'"""
-    if platform is None:
-        return NOT_CONSOLE
-    return " ".join(name for name in platform.split() if name != CONSOLE)
+def _shown_on(platform, names) -> bool:
+    """whether a console family shows the row"""
+    return platform is None or bool(({"console"} | set(names)) & set(platform.split()))
 
 
 def _console_places(rows: list) -> list:
-    """a list's children ((widget, platform, place)) with the consoles'
+    """a list's children ((widget, platform, place)) with each console's
     rows packed. A row is in the views its mark names (view_<name>[_<name>],
     the mark before it; before any mark, in every view: menu_functions.c's
     views_show). In the first view a row is in, the places its rows take
-    that the consoles show none in are empty there, and a row the consoles
-    show moves up by those above it, as a second child of the same widget
-    on "console" (the first, then, on the other platforms alone). With no
-    row left out on the consoles, the children are as they were."""
+    that a console shows none in are empty there, and a row that console
+    shows moves up by those above it, as a second child of the same widget
+    named for it (the first, then, on the platforms that are not consoles).
+    The Xbox 360 and the Wii U are one family (they show the same rows); the
+    PS4 another, its RESOLUTION and ANTI-ALIASING rows counted. With no row
+    left out on a console, its children are as they were."""
     marks = [row[0].rsplit("/", 1)[-1] for row in rows]
     # (a list without marks is one view)
     every = {view for mark in marks if mark.startswith("view_") for view in mark[5:].split("_")} or {"main"}
@@ -722,15 +731,23 @@ def _console_places(rows: list) -> list:
         part = [row for other, row in enumerate(rows)
                 if not marks[other].startswith("view_") and view in views[other]]
         taken = {other_place for _, _, other_place in part}
-        shown = {other_place for _, other_platform, other_place in part if _on_console(other_platform)}
-        higher = sum(1 for empty in taken - shown if empty < place)
-        if higher and _on_console(platform):
-            # (a row on the consoles alone has no other child)
-            if _off_console(platform):
-                packed.append((widget, _off_console(platform), place))
-            packed.append((widget, CONSOLE, place - higher))
-        else:
+        names = NOT_CONSOLE.split() if platform is None else platform.split()
+        if platform is not None and not (CONSOLE_NAMES & set(names)):
             packed.append((widget, platform, place))
+            continue
+        rest = " ".join(name for name in names if name not in CONSOLE_NAMES)
+        if rest:
+            packed.append((widget, rest, place))
+        placed = {}
+        for family, family_names in CONSOLE_FAMILIES:
+            if not _shown_on(platform, family_names):
+                continue
+            shown = {other_place for _, other_platform, other_place in part
+                     if _shown_on(other_platform, family_names)}
+            higher = sum(1 for empty in taken - shown if empty < place)
+            placed.setdefault(place - higher, []).append(family)
+        for family_place in sorted(placed):
+            packed.append((widget, " ".join(placed[family_place]), family_place))
     return packed
 
 
