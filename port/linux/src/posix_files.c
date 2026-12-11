@@ -11,7 +11,16 @@ the host ABI and _FILE_OFFSET_BITS=64.
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+/* OpenOrbis's statvfs never fills the caller's struct: it hands statfs a copy
+ * on its own stack and returns success, so the caller reads whatever its
+ * struct already held. statfs writes the caller's buffer (Sony's _fstatfs
+ * fills the FreeBSD-shaped struct statfs the header declares), so the PS4
+ * asks it directly and leaves statvfs to the platforms where it works. */
+#if defined(__ORBIS__) || defined(__PROSPERO__)
+#include <sys/statfs.h>
+#else
 #include <sys/statvfs.h>
+#endif
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -103,12 +112,26 @@ int posix_disk_space(const char *path,
 	posix_ulong *free_low, posix_ulong *free_high,
 	posix_ulong *total_low, posix_ulong *total_high)
 {
+#if defined(__ORBIS__) || defined(__PROSPERO__)
+	struct statfs st;
+	unsigned long long unit, free_blocks, total_blocks;
+
+	if (statfs(path, &st) != 0)
+		return -1;
+	unit = st.f_bsize ? st.f_bsize : 1;
+	/* a file system that answers with a negative count has none to give */
+	free_blocks = st.f_bavail > 0 ? (unsigned long long)st.f_bavail : 0;
+	total_blocks = st.f_blocks;
+	split64(free_blocks * unit, free_low, free_high);
+	split64(total_blocks * unit, total_low, total_high);
+#else
 	struct statvfs st;
 
 	if (statvfs(path, &st) != 0)
 		return -1;
 	split64((unsigned long long)st.f_bavail * st.f_frsize, free_low, free_high);
 	split64((unsigned long long)st.f_blocks * st.f_frsize, total_low, total_high);
+#endif
 	return 0;
 }
 
