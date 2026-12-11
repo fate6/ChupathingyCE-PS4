@@ -1,0 +1,140 @@
+From bfb10693d7a1cfc81f572cff4d7a93cdbe2627a9 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:10:27 -0800
+Subject: [PATCH 40/43] Mesa: the ES version shortfall names the extensions
+ that hold it down in the log
+
+---
+ src/mesa/main/version.c | 103 ++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 98 insertions(+), 5 deletions(-)
+
+diff --git a/src/mesa/main/version.c b/src/mesa/main/version.c
+index 17a53dd..1ed2e1a 100644
+--- a/src/mesa/main/version.c
++++ b/src/mesa/main/version.c
+@@ -474,6 +474,92 @@ compute_version(const struct gl_extensions *extensions,
+    return version;
+ }
+ 
++/* Why the driver's context falls short of the version asked for: the version
++ * check answers only "bad version", which tells nobody what to fix. */
++static void
++log_es_version_shortfall(const struct gl_extensions *extensions,
++                         const struct gl_constants *consts,
++                         GLuint version)
++{
++   static bool logged;
++   char missing[3072];
++   size_t used = 0;
++
++   if (logged)
++      return;
++   logged = true;
++   missing[0] = 0;
++#define NOTE(condition, name)                                                  \
++   do {                                                                        \
++      if (!(condition) && used < sizeof(missing))                              \
++         used += snprintf(missing + used, sizeof(missing) - used, " %s", name); \
++   } while (0)
++   NOTE(extensions->ARB_vertex_shader, "ARB_vertex_shader");
++   NOTE(extensions->ARB_fragment_shader, "ARB_fragment_shader");
++   NOTE(extensions->ARB_texture_non_power_of_two, "ARB_texture_non_power_of_two");
++   NOTE(extensions->EXT_blend_equation_separate, "EXT_blend_equation_separate");
++   NOTE(extensions->ARB_half_float_vertex, "ARB_half_float_vertex");
++   NOTE(extensions->ARB_internalformat_query, "ARB_internalformat_query");
++   NOTE(extensions->ARB_map_buffer_range, "ARB_map_buffer_range");
++   NOTE(extensions->ARB_shader_texture_lod, "ARB_shader_texture_lod");
++   NOTE(extensions->OES_texture_float, "OES_texture_float");
++   NOTE(extensions->OES_texture_half_float, "OES_texture_half_float");
++   NOTE(extensions->OES_texture_half_float_linear, "OES_texture_half_float_linear");
++   NOTE(extensions->ARB_texture_rg, "ARB_texture_rg");
++   NOTE(extensions->ARB_depth_buffer_float, "ARB_depth_buffer_float");
++   NOTE(extensions->ARB_framebuffer_object, "ARB_framebuffer_object");
++   NOTE(extensions->EXT_sRGB, "EXT_sRGB");
++   NOTE(extensions->EXT_packed_float, "EXT_packed_float");
++   NOTE(extensions->EXT_texture_array, "EXT_texture_array");
++   NOTE(extensions->EXT_texture_shared_exponent, "EXT_texture_shared_exponent");
++   NOTE(extensions->EXT_texture_sRGB, "EXT_texture_sRGB");
++   NOTE(extensions->EXT_transform_feedback, "EXT_transform_feedback");
++   NOTE(extensions->ARB_draw_instanced, "ARB_draw_instanced");
++   NOTE(extensions->ARB_instanced_arrays, "ARB_instanced_arrays");
++   NOTE(extensions->ARB_uniform_buffer_object, "ARB_uniform_buffer_object");
++   NOTE(extensions->EXT_texture_snorm, "EXT_texture_snorm");
++   NOTE(extensions->NV_primitive_restart || consts->PrimitiveRestartFixedIndex, "NV_primitive_restart");
++   NOTE(extensions->OES_depth_texture_cube_map, "OES_depth_texture_cube_map");
++   NOTE(extensions->EXT_texture_type_2_10_10_10_REV, "EXT_texture_type_2_10_10_10_REV");
++   NOTE(consts->MaxColorAttachments >= 4, "MaxColorAttachments>=4");
++   NOTE(consts->MaxVertexAttribStride >= 2048, "MaxVertexAttribStride>=2048");
++   NOTE(consts->MaxComputeWorkGroupInvocations >= 128, "MaxComputeWorkGroupInvocations>=128");
++   NOTE(consts->Program[MESA_SHADER_COMPUTE].MaxShaderStorageBlocks, "compute storage blocks");
++   NOTE(consts->Program[MESA_SHADER_COMPUTE].MaxAtomicBuffers, "compute atomic buffers");
++   NOTE(consts->Program[MESA_SHADER_COMPUTE].MaxImageUniforms, "compute image uniforms");
++   NOTE(extensions->ARB_arrays_of_arrays, "ARB_arrays_of_arrays");
++   NOTE(extensions->ARB_draw_indirect, "ARB_draw_indirect");
++   NOTE(extensions->ARB_explicit_uniform_location, "ARB_explicit_uniform_location");
++   NOTE(extensions->ARB_framebuffer_no_attachments, "ARB_framebuffer_no_attachments");
++   NOTE(extensions->ARB_shading_language_packing, "ARB_shading_language_packing");
++   NOTE(extensions->ARB_stencil_texturing, "ARB_stencil_texturing");
++   NOTE(extensions->ARB_texture_multisample, "ARB_texture_multisample");
++   NOTE(extensions->ARB_texture_gather, "ARB_texture_gather");
++   NOTE(extensions->MESA_shader_integer_functions, "MESA_shader_integer_functions");
++   NOTE(extensions->EXT_shader_integer_mix, "EXT_shader_integer_mix");
++   NOTE(extensions->ARB_shader_atomic_counters, "ARB_shader_atomic_counters");
++   NOTE(extensions->ARB_shader_image_load_store, "ARB_shader_image_load_store");
++   NOTE(extensions->ARB_shader_image_size, "ARB_shader_image_size");
++   NOTE(extensions->ARB_shader_storage_buffer_object, "ARB_shader_storage_buffer_object");
++   NOTE(extensions->EXT_color_buffer_float, "EXT_color_buffer_float");
++   NOTE(extensions->EXT_draw_buffers2, "EXT_draw_buffers2");
++   NOTE(extensions->KHR_blend_equation_advanced, "KHR_blend_equation_advanced");
++   NOTE(extensions->KHR_robustness, "KHR_robustness");
++   NOTE(extensions->KHR_texture_compression_astc_ldr, "KHR_texture_compression_astc_ldr");
++   NOTE(extensions->OES_copy_image, "OES_copy_image");
++   NOTE(extensions->ARB_draw_buffers_blend, "ARB_draw_buffers_blend");
++   NOTE(extensions->ARB_draw_elements_base_vertex, "ARB_draw_elements_base_vertex");
++   NOTE(extensions->OES_geometry_shader, "OES_geometry_shader");
++   NOTE(extensions->OES_primitive_bounding_box, "OES_primitive_bounding_box");
++   NOTE(extensions->OES_sample_variables, "OES_sample_variables");
++   NOTE(extensions->ARB_tessellation_shader, "ARB_tessellation_shader");
++   NOTE(extensions->OES_texture_buffer, "OES_texture_buffer");
++   NOTE(extensions->OES_texture_cube_map_array, "OES_texture_cube_map_array");
++   NOTE(extensions->ARB_texture_stencil8, "ARB_texture_stencil8");
++#undef NOTE
++   fprintf(stderr, "MESA: OpenGL ES %u.%u: missing%s\n", version / 10, version % 10, missing);
++}
++
+ static GLuint
+ compute_version_es2(const struct gl_extensions *extensions,
+                     const struct gl_constants *consts)
+@@ -551,17 +637,24 @@ compute_version_es2(const struct gl_extensions *extensions,
+                          extensions->OES_texture_cube_map_array &&
+                          extensions->ARB_texture_stencil8);
+ 
++   GLuint version;
++
+    if (ver_3_2) {
+-      return 32;
++      version = 32;
+    } else if (ver_3_1) {
+-      return 31;
++      version = 31;
+    } else if (ver_3_0) {
+-      return 30;
++      version = 30;
+    } else if (ver_2_0) {
+-      return 20;
++      version = 20;
+    } else {
+-      return 0;
++      version = 0;
+    }
++
++   if (version < 32)
++      log_es_version_shortfall(extensions, consts, version);
++
++   return version;
+ }
+ 
+ GLuint
+-- 
+2.43.0
+

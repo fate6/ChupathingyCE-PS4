@@ -1,0 +1,148 @@
+From 410cc075ed56fc26a15d329194ef1c2cbe864819 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:24:15 -0800
+Subject: [PATCH 41/43] PS4 frontend: the set_background_context callback
+ glthread's worker calls (st_context.c calls it past a compiled-out assert), a
+ context request the driver can meet (ES 3.0: a request above the driver's is
+ refused, and the context reports the driver's version anyway), and the ES
+ shortfall in MESA_LOG_FILE
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 66 +++++++++++++++++++-----------
+ src/mesa/main/version.c            |  3 +-
+ 2 files changed, 43 insertions(+), 26 deletions(-)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 0784c05..ac58cbe 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -25,7 +25,9 @@
+ #include "pipe/p_screen.h"
+ #include "pipe/p_state.h"
+ #include "state_tracker/st_context.h"
++#include "util/log.h"
+ #include "util/os_time.h"
++#include "util/u_queue.h"
+ #include "util/u_atomic.h"
+ #include "util/u_inlines.h"
+ #include "util/u_memory.h"
+@@ -79,6 +81,19 @@ screen_get_param(struct pipe_frontend_screen *fscreen, enum st_manager_param par
+    return 0;
+ }
+ 
++/* glthread's worker announces itself through st_set_background_context
++ * (st_context.c: fscreen->set_background_context(st, queue_info)), and a
++ * release build keeps only the call, not the assert that checks it. The DRI
++ * frontend's handler only gives the HUD the queue to watch (dri_screen.c);
++ * there is no HUD here, so there is nothing to do. Without this the first
++ * glthread job jumps to NULL. */
++static void
++screen_set_background_context(struct st_context *st, struct util_queue_monitoring *queue_info)
++{
++   (void)st;
++   (void)queue_info;
++}
++
+ bool
+ ps4gl_initialize(void)
+ {
+@@ -93,6 +108,7 @@ ps4gl_initialize(void)
+    }
+    screen.screen = pscreen;
+    screen.get_param = screen_get_param;
++   screen.set_background_context = screen_set_background_context;
+    return true;
+ }
+ 
+@@ -235,42 +251,42 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+       attribs.flags |= ST_CONTEXT_FLAG_DEBUG;
+    attribs.visual = window->visual;
+    attribs.options = options;
+-   context->st = st_api_create_context(&screen, &attribs, &error, NULL);
+-   /* A context newer than the driver can advertise is refused outright
+-    * (st_manager.c's version check, ST_CONTEXT_ERROR_BAD_VERSION) and the app
+-    * would go on with no context at all. Halo asks for ES 3.2, but its
+-    * renderer takes 3.1 and 3.0 too (d3d8_gl.c's gl_initialize reads the
+-    * context's version and takes its capabilities from it), so step down to
+-    * the best one the driver offers instead of failing.
++   /* attribs.major/minor feed one thing only: st_manager.c's check that the
++    * context the driver builds is at least the version asked for. The
++    * context's own version is what the driver can advertise, never the
++    * request. Halo asks for ES 3.2, which an AMD GPU cannot advertise: Mesa
++    * counts KHR_texture_compression_astc_ldr as an ES 3.2 requirement and
++    * AMD has no ASTC, so the request is refused and the app is left with no
++    * context at all. Ask for the least the renderer needs (ES 3.0:
++    * d3d8_gl.c's gl_initialize takes its capabilities from the version it
++    * finds) and let the context report the best the driver has.
+     */
+-   if (!context->st && es && error == ST_CONTEXT_ERROR_BAD_VERSION && major >= 3) {
+-      int lower = major == 3 ? minor - 1 : 2;
+-
+-      for (; lower >= 0; lower--) {
+-         attribs.major = 3;
+-         attribs.minor = lower;
+-         error = ST_CONTEXT_SUCCESS;
+-         context->st = st_api_create_context(&screen, &attribs, &error, NULL);
+-         if (context->st) {
+-            fprintf(stderr, "MESA: PS4: OpenGL ES %d.%d asked for, the driver's is 3.%d\n",
+-                    major, minor, lower);
+-            break;
+-         }
+-         if (error != ST_CONTEXT_ERROR_BAD_VERSION)
+-            break;
+-      }
++   if (es && major >= 3) {
++      attribs.major = 3;
++      attribs.minor = 0;
+    }
++   context->st = st_api_create_context(&screen, &attribs, &error, NULL);
+    if (!context->st) {
+       set_error("st_api_create_context failed (%d) for %s %d.%d", (int)error, es ? "OpenGL ES" : "OpenGL",
+                 major, minor);
+       FREE(context);
+       return NULL;
+    }
++   mesa_logi("PS4: %s %d.%d asked for, the context is %d.%d",
++             es ? "OpenGL ES" : "OpenGL", major, minor,
++             context->st->ctx->Version / 10, context->st->ctx->Version % 10);
+    context->window = window;
+    /* glthread: the GL calls recorded on the caller's thread and run on
+-    * another (as the DRI frontend does with mesa_glthread, on by default here) */
+-   if (debug_get_bool_option("mesa_glthread", true))
++    * another (as the DRI frontend does with mesa_glthread) */
++   if (debug_get_bool_option("mesa_glthread", true)) {
++      mesa_logi("PS4: glthread: starting");
+       _mesa_glthread_init(context->st->ctx);
++      mesa_logi("PS4: glthread: ready");
++   } else {
++      /* the renderer's own buffer writes follow this (host_gl.c) */
++      setenv("mesa_glthread", "false", 1);
++      mesa_logi("PS4: glthread: off");
++   }
+    return context;
+ }
+ 
+diff --git a/src/mesa/main/version.c b/src/mesa/main/version.c
+index 1ed2e1a..6ea02f3 100644
+--- a/src/mesa/main/version.c
++++ b/src/mesa/main/version.c
+@@ -27,6 +27,7 @@
+ #include "context.h"
+ #include "draw_validate.h"
+ 
++#include "util/log.h"
+ #include "util/os_misc.h"
+ #include "util/simple_mtx.h"
+ 
+@@ -557,7 +558,7 @@ log_es_version_shortfall(const struct gl_extensions *extensions,
+    NOTE(extensions->OES_texture_cube_map_array, "OES_texture_cube_map_array");
+    NOTE(extensions->ARB_texture_stencil8, "ARB_texture_stencil8");
+ #undef NOTE
+-   fprintf(stderr, "MESA: OpenGL ES %u.%u: missing%s\n", version / 10, version % 10, missing);
++   mesa_loge("OpenGL ES %u.%u: missing%s", version / 10, version % 10, missing);
+ }
+ 
+ static GLuint
+-- 
+2.43.0
+

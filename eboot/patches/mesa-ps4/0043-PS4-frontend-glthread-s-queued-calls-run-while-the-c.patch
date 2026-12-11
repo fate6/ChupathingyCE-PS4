@@ -1,0 +1,33 @@
+From 691c6a3176ba35e8e8b3209a55643b3cddeb7fcc Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 18:52:41 -0800
+Subject: [PATCH 43/43] PS4 frontend: glthread's queued calls run while the
+ context is still current (unbinding first left glapi's context NULL and
+ glDeleteSync crashed)
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 4dbb106..cdcf829 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -297,10 +297,11 @@ ps4gl_destroy_context(struct ps4gl_context *context)
+       return;
+    mesa_logi("PS4: destroying the context");
+    if (context->st) {
+-      st_api_make_current(NULL, NULL, NULL);
+-      /* as the DRI frontend does: the glthread's work first, then a flush, then
+-       * the context itself */
++      /* as the DRI frontend does: the glthread's queued calls first, while the
++       * context is still current (they look it up through glapi), then unbind,
++       * then a flush, then the context itself */
+       _mesa_glthread_finish(context->st->ctx);
++      st_api_make_current(NULL, NULL, NULL);
+       st_context_flush(context->st, 0, NULL, NULL, NULL);
+       st_destroy_context(context->st);
+    }
+-- 
+2.43.0
+

@@ -1,0 +1,32 @@
+From e4207cbe31404d41335d388cdd8de460add6ce96 Mon Sep 17 00:00:00 2001
+From: ShiroKlein <ihaideezi@gmail.com>
+Date: Thu, 22 Oct 2026 07:04:18 +0300
+Subject: [PATCH 37/43] PS4: Zink's shader cache named by a fixed build id (the
+ app has no build id note)
+
+---
+ src/gallium/drivers/zink/zink_screen.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index e5774a0..52db93b 100644
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -308,7 +308,13 @@ disk_cache_init(struct zink_screen *screen)
+    struct mesa_blake3 ctx;
+    _mesa_blake3_init(&ctx);
+ 
+-#if HAVE_BUILD_ID
++#if defined(__PS4__)
++   /* PS4: Zink is linked into the app, which has no build id note to find
++    * (it crashed reading a NULL one); the build is named here instead, and
++    * renamed when the shaders it makes change */
++   static const char ps4_build[] = "opence-zink-ps4-1";
++   _mesa_blake3_update(&ctx, ps4_build, sizeof(ps4_build));
++#elif HAVE_BUILD_ID
+    /* Hash in the zink driver build. */
+    const struct build_id_note *note =
+        build_id_find_nhdr_for_addr(disk_cache_init);
+-- 
+2.43.0
+

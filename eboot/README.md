@@ -75,6 +75,13 @@ with V-Sync; heavy effects (the opening area's smoke) can dip below 60.
 - Sony's Piglet (OpenGL ES) cannot run this renderer: it is ES 2.0. See
   [docs/PIGLET-NOTES.md](docs/PIGLET-NOTES.md).
 
+## Versions
+
+The PS4 port has its own release numbers: **v1.00** is the first public release, then v1.01,
+v1.02, … The package's version is the same two-digit form (01.00, 01.01, …). These are separate
+from ChupathingyCE's releases (its `VERSION` and build identity still name the engine this port
+is based on).
+
 ## Building it
 
 See [docs/BUILDING.md](docs/BUILDING.md). Title ID `OPCE00001`.

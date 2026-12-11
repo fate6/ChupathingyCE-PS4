@@ -20,10 +20,11 @@ scripts that make a package. This is the fast path; the same steps are what the 
 - **clang-22**, `ld.lld-22`, `llvm-ar-22`, `llvm-nm-22` for the x32 guest.
 - `cmake`, `ninja`, `git`, `python3`.
 - **Mesa for the PS4**: RADV over GNM, Zink and the PS4 GL frontend
-  (`src/gallium/frontends/ps4`), built as static libraries. The eboot links them from
-  `MESA_BUILD_DIR`; `eboot/scripts/build-mesa.sh` is the port-era recipe, and the PS4 frontend and
-  swapchain patches are the kit Mesa the port was developed with. `build-chupa.sh` does not build
-  Mesa, it expects `$MESA_BUILD_DIR/src/gallium/frontends/ps4/libps4gl.a` to exist.
+  (`src/gallium/frontends/ps4`), built as static libraries. `eboot/scripts/build-mesa-ps4.sh`
+  builds it from upstream Mesa 26.0.8 with the patch series in `eboot/patches/mesa-ps4/` (the PS4
+  kit's RADV-over-GNM work, the PS4 GL frontend, and the port's Zink/glthread fixes). The eboot
+  links the result from `MESA_BUILD_DIR`; `build-chupa.sh` does not build Mesa itself, it expects
+  `$MESA_BUILD_DIR/src/gallium/frontends/ps4/libps4gl.a` to exist.
 
 ## Build
 
@@ -47,6 +48,19 @@ Useful environment variables:
 | `OPENCE_EBOOT_ONLY=1` | skip the guest build |
 | `SFO_STYLE`, `PS4_PAID`, `PS4_ATTRIBUTE` | package metadata (the RetroArch SFO for the Piglet probe, NEO's attribute bit, …) |
 | `NO_MODULES=0` | include the toolchain's sample modules in the package (off by default; they are not needed) |
+
+## Mesa
+
+The patches and the cross-file template are in `eboot/patches/` (`mesa-ps4/` and
+`mesa-ps4-cross.ini`). `eboot/scripts/build-mesa-ps4.sh` clones Mesa 26.0.8, applies them, writes
+the cross file for your paths and runs meson/ninja with the port's options (RADV + Zink, static,
+`ps4-gl`). Variables it reads: `MESA_SRC`, `MESA_BUILD_DIR`, `OPENORBIS`, `PS4_SYSROOT` (the PS4
+libc sysroot the eboot uses), `LIBDRM` (a libdrm built for the PS4; Crema's,
+<https://github.com/iHaiDeeZ/Crema>), `MESA_PKGCONFIG`, and `CLANG`/`CLANGXX`/`AR`/`STRIP`/`LLD`
+(default `clang-21` and `ld.lld-21`). It needs meson, ninja, python `mako` and `glslangValidator`.
+
+The build id (`RADV_BUILD_ID`) names the shader caches; a Mesa whose shader code changes needs a new
+one, or every console starts cold.
 
 ## Home-screen art
 

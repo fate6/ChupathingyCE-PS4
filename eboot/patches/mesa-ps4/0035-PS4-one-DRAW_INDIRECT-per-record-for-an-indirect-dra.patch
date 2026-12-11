@@ -1,0 +1,50 @@
+From 765bbcea7fa6500287663eaf552b869f56f89420 Mon Sep 17 00:00:00 2001
+From: ShiroKlein <23220202+iHaiDeeZ@users.noreply.github.com>
+Date: Sat, 5 Dec 2026 00:55:57 +0300
+Subject: [PATCH 35/43] PS4: one DRAW_INDIRECT per record for an indirect draw
+ of several records without a count buffer: the PS4 CP firmware (GFX7) hangs
+ on DRAW_INDIRECT_MULTI (SPI, IA, WD busy, no wave; WinePS4 v00.93, GTA San
+ Andreas under DXVK, which merges consecutive indirect draws)
+
+---
+ src/amd/vulkan/radv_cmd_buffer.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/src/amd/vulkan/radv_cmd_buffer.c b/src/amd/vulkan/radv_cmd_buffer.c
+index 04271d1..4fcbde3 100644
+--- a/src/amd/vulkan/radv_cmd_buffer.c
++++ b/src/amd/vulkan/radv_cmd_buffer.c
+@@ -10655,6 +10655,30 @@ radv_cs_emit_indirect_draw_packet(struct radv_cmd_buffer *cmd_buffer, bool index
+    if (draw_id_enable)
+       draw_id_reg = ((base_reg + 4) - SI_SH_REG_OFFSET) >> 2;
+ 
++#ifdef __PS4__
++   if (!count_va && (draw_count != 1 || draw_id_enable)) {
++      /* The PS4's CP firmware (GFX7, 2013) hangs on DRAW_INDIRECT_MULTI: SPI, IA, WD busy, no wave (WinePS4
++       * v00.91: DXVK merged two indirect draws into one of drawCount 2 in GTA San Andreas' loading screen).
++       * One DRAW_INDIRECT per record, at its offset, the draw index set before it. Each draw in its own
++       * radeon_begin/end, outside the function's (radeon_check_space may chain a new IB). */
++      for (uint32_t i = 0; i < draw_count; i++) {
++         radeon_check_space(device->ws, cs->b, 8);
++         radeon_begin(cs);
++         if (draw_id_enable)
++            radeon_set_sh_reg(base_reg + 4, i);
++         radeon_emit(PKT3(indexed ? PKT3_DRAW_INDEX_INDIRECT : PKT3_DRAW_INDIRECT, 3, predicating));
++         radeon_emit(i * stride);
++         radeon_emit(vertex_offset_reg);
++         radeon_emit(start_instance_reg);
++         radeon_emit(di_src_sel);
++         radeon_end();
++      }
++      radv_gfx12_emit_wa(device, &cmd_buffer->state, cs);
++      cmd_buffer->state.uses_draw_indirect = true;
++      return;
++   }
++#endif
++
+    radeon_begin(cs);
+ 
+    if (draw_count == 1 && !count_va && !draw_id_enable) {
+-- 
+2.43.0
+

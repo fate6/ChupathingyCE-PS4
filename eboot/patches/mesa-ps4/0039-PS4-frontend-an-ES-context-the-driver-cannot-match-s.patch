@@ -1,0 +1,49 @@
+From 9775c4ce0ba731b4493973376899bac5dcd7f504 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 17:10:27 -0800
+Subject: [PATCH 39/43] PS4 frontend: an ES context the driver cannot match
+ steps down to the best version it offers (Halo asks for 3.2 and its renderer
+ takes 3.1 and 3.0) instead of leaving the app with none
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index 513daef..0784c05 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -236,6 +236,30 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+    attribs.visual = window->visual;
+    attribs.options = options;
+    context->st = st_api_create_context(&screen, &attribs, &error, NULL);
++   /* A context newer than the driver can advertise is refused outright
++    * (st_manager.c's version check, ST_CONTEXT_ERROR_BAD_VERSION) and the app
++    * would go on with no context at all. Halo asks for ES 3.2, but its
++    * renderer takes 3.1 and 3.0 too (d3d8_gl.c's gl_initialize reads the
++    * context's version and takes its capabilities from it), so step down to
++    * the best one the driver offers instead of failing.
++    */
++   if (!context->st && es && error == ST_CONTEXT_ERROR_BAD_VERSION && major >= 3) {
++      int lower = major == 3 ? minor - 1 : 2;
++
++      for (; lower >= 0; lower--) {
++         attribs.major = 3;
++         attribs.minor = lower;
++         error = ST_CONTEXT_SUCCESS;
++         context->st = st_api_create_context(&screen, &attribs, &error, NULL);
++         if (context->st) {
++            fprintf(stderr, "MESA: PS4: OpenGL ES %d.%d asked for, the driver's is 3.%d\n",
++                    major, minor, lower);
++            break;
++         }
++         if (error != ST_CONTEXT_ERROR_BAD_VERSION)
++            break;
++      }
++   }
+    if (!context->st) {
+       set_error("st_api_create_context failed (%d) for %s %d.%d", (int)error, es ? "OpenGL ES" : "OpenGL",
+                 major, minor);
+-- 
+2.43.0
+

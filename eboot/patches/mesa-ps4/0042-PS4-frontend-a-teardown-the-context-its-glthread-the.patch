@@ -1,0 +1,92 @@
+From 7c5550b0c4845c594a28d7111439aaa00aef6b87 Mon Sep 17 00:00:00 2001
+From: opence <opence@localhost>
+Date: Thu, 10 Dec 2026 18:49:03 -0800
+Subject: [PATCH 42/43] PS4 frontend: a teardown (the context, its glthread,
+ the window's resources and Zink's screen) before the process ends, as the DRI
+ frontend has
+
+---
+ src/gallium/frontends/ps4/ps4_gl.c | 45 ++++++++++++++++++++++++++++++
+ src/gallium/frontends/ps4/ps4_gl.h | 10 +++++++
+ 2 files changed, 55 insertions(+)
+
+diff --git a/src/gallium/frontends/ps4/ps4_gl.c b/src/gallium/frontends/ps4/ps4_gl.c
+index ac58cbe..4dbb106 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.c
++++ b/src/gallium/frontends/ps4/ps4_gl.c
+@@ -290,6 +290,51 @@ ps4gl_create_context(struct ps4gl_window *window, bool es, int major, int minor,
+    return context;
+ }
+ 
++void
++ps4gl_destroy_context(struct ps4gl_context *context)
++{
++   if (!context)
++      return;
++   mesa_logi("PS4: destroying the context");
++   if (context->st) {
++      st_api_make_current(NULL, NULL, NULL);
++      /* as the DRI frontend does: the glthread's work first, then a flush, then
++       * the context itself */
++      _mesa_glthread_finish(context->st->ctx);
++      st_context_flush(context->st, 0, NULL, NULL, NULL);
++      st_destroy_context(context->st);
++   }
++   FREE(context);
++}
++
++void
++ps4gl_destroy_window(struct ps4gl_window *window)
++{
++   unsigned i;
++
++   if (!window)
++      return;
++   mesa_logi("PS4: destroying the window");
++   if (screen.screen) {
++      for (i = 0; i < ARRAY_SIZE(window->throttle_fences); i++)
++         if (window->throttle_fences[i])
++            screen.screen->fence_reference(screen.screen, &window->throttle_fences[i], NULL);
++   }
++   for (i = 0; i < ST_ATTACHMENT_COUNT; i++)
++      pipe_resource_reference(&window->textures[i], NULL);
++   FREE(window);
++}
++
++void
++ps4gl_terminate(void)
++{
++   if (!screen.screen)
++      return;
++   mesa_logi("PS4: destroying the screen (the Vulkan device)");
++   screen.screen->destroy(screen.screen);
++   screen.screen = NULL;
++}
++
+ bool
+ ps4gl_make_current(struct ps4gl_context *context)
+ {
+diff --git a/src/gallium/frontends/ps4/ps4_gl.h b/src/gallium/frontends/ps4/ps4_gl.h
+index e04769b..faca438 100644
+--- a/src/gallium/frontends/ps4/ps4_gl.h
++++ b/src/gallium/frontends/ps4/ps4_gl.h
+@@ -46,6 +46,16 @@ struct ps4gl_context *ps4gl_create_context(struct ps4gl_window *window, bool es,
+ /* binds context and its window to the calling thread (NULL unbinds) */
+ bool ps4gl_make_current(struct ps4gl_context *context);
+ 
++/* The process is ending: destroy the context (and its glthread), the
++ * window's resources and the screen (Zink's Vulkan device), then close
++ * VideoOut. A process that dies with the GPU and video session alive is a
++ * crash to the system (CE-34878-0); closing them is what the other PS4
++ * ports do before they exit. */
++void ps4gl_destroy_context(struct ps4gl_context *context);
++void ps4gl_destroy_window(struct ps4gl_window *window);
++void ps4gl_terminate(void);
++void ps4_wsi_shutdown(void);
++
+ /* presents the back buffer: flushes the context bound to this thread, waits
+  * for the GPU work of the frame two back (two frames in flight) and queues the
+  * present */
+-- 
+2.43.0
+
