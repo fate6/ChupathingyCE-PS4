@@ -229,7 +229,12 @@ int host_sdl_gl_swap_window(uint32_t window)
 	(void)window;
 	ps4gl_swap_buffers(gl_context);
 	if (++swaps == 1)
+	{
 		ps4_boot_trace("gl: first frame presented");
+		/* the map the last run left in a cache file, read into memory now that
+		the menu's own loading is done (host_resident.c) */
+		host_resident_preload_newest(HOST_SAVE_ROOT "/z");
+	}
 	host_sdl_frame();
 	/* hitches: frames of 50 ms and more, with the shaders made in them */
 	now = milliseconds_now();

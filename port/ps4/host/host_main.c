@@ -102,6 +102,7 @@ void host_abort(const char *reason)
 void host_exit(int code)
 {
 	host_syscall_flush();
+	host_resident_shutdown();
 	host_logf(HOST_LOG_INFO, "the game exited (%d)", code);
 	ps4_boot_trace("the game exited");
 	/* Ask the system to end the app, which is what its Close Application does - and do it while
@@ -401,9 +402,6 @@ int main(int argc, char *argv[])
 		host_memory_report_low_mappings();
 		host_fatal("cannot reserve the game's memory below 4 GB; see " HOST_DATA_ROOT "/opence.log");
 	}
-	/* the map the last run left in a cache file, read into memory while the
-	menu loads (host_resident.c) */
-	host_resident_preload_newest(HOST_SAVE_ROOT "/z");
 	host_install_signal_handlers();
 	if (host_native_thread_create(game_main, NULL, MAIN_STACK_SIZE, "game") != 0)
 		host_fatal("cannot start the game thread");

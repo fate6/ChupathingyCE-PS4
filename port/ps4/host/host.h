@@ -84,6 +84,8 @@ void host_resident_close(int fd);
 void host_resident_dup(int from, int to);
 /* reads the newest cacheNNN.map under folder into memory on a thread */
 void host_resident_preload_newest(const char *folder);
+/* gives the kept files' memory back (host_exit) */
+void host_resident_shutdown(void);
 /* 1 if [address, address + size) was handed out by host_low_map or is one of
 the fixed ranges */
 int host_low_owns(uintptr_t address, size_t size);

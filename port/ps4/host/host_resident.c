@@ -32,9 +32,9 @@ file is evicted.
 #define RESIDENT_PATH 512
 #define RESIDENT_DESCRIPTORS 1024
 #define RESIDENT_GROWTH_MINIMUM (1u << 20)
-/* the preload waits this long, so the menu's own map and shader cache load
-first (at once, the two together took 4.6 s instead of 1.7) */
-#define RESIDENT_PRELOAD_DELAY 1500000
+/* the preload is started when the first frame is presented (host_sdl.c), and
+waits a little so the menu's own last work is done first */
+#define RESIDENT_PRELOAD_DELAY 500000
 
 int32_t ps4_usleep(uint32_t microseconds) __asm__("sceKernelUsleep");
 
@@ -323,6 +323,20 @@ void host_resident_dup(int from, int to)
 		return;
 	pthread_mutex_lock(&resident_lock);
 	resident_fd[to] = resident_fd[from];
+	pthread_mutex_unlock(&resident_lock);
+}
+
+/* gives the resident files' memory back at the end, so the system's teardown
+has no large mapping of ours to walk (a preload still filling its file is
+left alone: the system frees it with the process) */
+void host_resident_shutdown(void)
+{
+	int index;
+
+	pthread_mutex_lock(&resident_lock);
+	for (index = 0; index < RESIDENT_FILES; index++)
+		if (resident_files[index].used && !resident_files[index].busy)
+			resident_release(&resident_files[index]);
 	pthread_mutex_unlock(&resident_lock);
 }
 
