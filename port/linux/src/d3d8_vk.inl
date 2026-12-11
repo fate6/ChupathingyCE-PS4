@@ -832,6 +832,10 @@ static struct vk_data_ref data_ref(uint32_t id)
 
 /* a vertex or index range as a draw names it: the static buffer's mirror,
 sent once, or this frame's stream */
+/* (diagnostic: which ranges the mirror took and which were streamed) */
+static unsigned long vk_mirror_refs, vk_stream_refs, vk_mirror_upload_count, vk_mirror_upload_bytes;
+static unsigned long vk_mirror_ref_bytes, vk_stream_bytes;
+
 static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long size)
 {
 	unsigned long id, offset, whole_size;
@@ -842,15 +846,21 @@ static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long s
 	{
 		struct vk_data_ref ref;
 
+		vk_mirror_refs++;
+		vk_mirror_ref_bytes += size;
 		if (needs_upload)
 		{
 			vk_mirror_put((uint32_t)id, whole, whole_size);
 			halo_mirror_uploaded(id);
+			vk_mirror_upload_count++;
+			vk_mirror_upload_bytes += whole_size;
 		}
 		ref.id = VK_DATA_MIRROR | (uint32_t)id;
 		ref.offset = (uint32_t)offset;
 		return ref;
 	}
+	vk_stream_refs++;
+	vk_stream_bytes += size;
 	return data_ref(vk_data_put(bytes, size));
 }
 
@@ -1775,12 +1785,18 @@ static void vk_present(void)
 					100.0 * indices / encode, 100.0 * vertices / encode, 100.0 * uniforms / encode,
 					100.0 * write / encode);
 			}
+			platform_log("vk mirror: %lu refs (%lu KB), %lu streamed (%lu KB); %lu uploads (%lu KB); "
+				"%lu buffers, %lu disabled", vk_mirror_refs, vk_mirror_ref_bytes / 1024,
+				vk_stream_refs, vk_stream_bytes / 1024, vk_mirror_upload_count,
+				vk_mirror_upload_bytes / 1024, halo_mirror_count(), halo_mirror_disabled());
 		}
 		vk_timing_frames = 0;
 		vk_encode_cycles = vk_handover_cycles = vk_frame_cycles = 0;
 		vk_encode_draws = 0;
 		vk_texture_cycles = vk_shader_cycles = vk_state_cycles = 0;
 		vk_index_cycles = vk_vertex_cycles = vk_uniform_cycles = 0;
+		vk_mirror_refs = vk_stream_refs = vk_mirror_upload_count = 0;
+		vk_mirror_upload_bytes = vk_mirror_ref_bytes = vk_stream_bytes = 0;
 	}
 	/* the start got as far as drawing: the driver's start note goes (vk_initialize) */
 	if (vk.frame == 30)

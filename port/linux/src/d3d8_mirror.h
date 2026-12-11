@@ -27,4 +27,9 @@ void halo_mirror_written(unsigned long base);
 /* the buffer at base is gone (its mirror id is not reused) */
 void halo_mirror_forget(unsigned long base);
 
+/* (diagnostic) the static buffers registered, and the ones a write has taken
+out of the mirror */
+unsigned long halo_mirror_count(void);
+unsigned long halo_mirror_disabled(void);
+
 #endif

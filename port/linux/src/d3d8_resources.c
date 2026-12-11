@@ -44,6 +44,7 @@ struct mirror_buffer
 static struct mirror_buffer *mirror_buffers;
 static unsigned mirror_buffer_count, mirror_buffer_capacity;
 static unsigned long mirror_next_id = 1;
+static unsigned long mirror_disabled_count;
 
 static void mirror_insert(unsigned long base, unsigned long size)
 {
@@ -93,7 +94,12 @@ static struct mirror_buffer *mirror_find(unsigned long base)
 int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *id, unsigned long *offset,
 	int *needs_upload, const void **whole, unsigned long *whole_size)
 {
+	static unsigned said;
 	struct mirror_buffer *buffer = mirror_find(address);
+
+	if (said++ < 20)
+		platform_log("mirror: range %lx+%lx %s (buffers %u, disabled %lu)", address, size,
+			buffer ? (buffer->enabled ? "found" : "disabled") : "none", mirror_buffer_count, mirror_disabled_count);
 
 	if (!buffer || !buffer->enabled || !size || address + size < address ||
 		address + size > buffer->base + buffer->size)
@@ -125,7 +131,20 @@ void halo_mirror_written(unsigned long base)
 	struct mirror_buffer *buffer = mirror_find(base);
 
 	if (buffer && buffer->uploaded)
+	{
 		buffer->enabled = 0;
+		mirror_disabled_count++;
+	}
+}
+
+unsigned long halo_mirror_count(void)
+{
+	return mirror_buffer_count;
+}
+
+unsigned long halo_mirror_disabled(void)
+{
+	return mirror_disabled_count;
 }
 
 void halo_mirror_forget(unsigned long base)
