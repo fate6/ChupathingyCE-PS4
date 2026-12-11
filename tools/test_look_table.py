@@ -54,6 +54,11 @@ def test_the_looks():
     assert xbox["display.lighting"] == "xbox"
     assert xbox["display.shadow_resolution"] == "128"
     assert all(row["looks"][0] is None for row in rows.values()), "the Chupathingy look changes a default"
+    legendary = {name: row["looks"][2] for name, row in rows.items()}
+    assert legendary["display.shadow_resolution"] == "512"
+    assert legendary["display.lighting"] == "max"
+    assert legendary["display.full_model_detail"] == "true"
+    assert legendary["display.far_clip_distance"] == "10000"
     # (each setting is a display setting: the look is drawing only)
     assert all(name.startswith("display.") for name in rows)
 

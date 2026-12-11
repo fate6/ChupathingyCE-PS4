@@ -176,6 +176,9 @@ Guide's settings change it.
   below go back to the Xbox's.
 - `"chupathingy"` is the best this port draws: every setting at its own
   default.
+- `"legendary"` draws the most: 512-pixel shadows, 16x anisotropic
+  filtering, MSAA 4x, the maximum lights and particles, every model at its
+  full detail, the world drawn to 10000 and the lighting at Max.
 - `"performance"` turns the heaviest drawing down for a higher frame rate:
   the knobs in the second table below (Tuning), on top of the build's own
   look.
@@ -214,15 +217,17 @@ change nothing.
 
 <!-- look table: made by tools/look_table.py, don't edit by hand -->
 
-| Setting | Builds | Default | Chupathingy sets | Xbox sets | What the Xbox preset shows |
-| --- | --- | --- | --- | --- | --- |
-| `display.shadow_resolution` | desktop, Android | `256` | the default | `128` | Objects' shadows drawn into the Xbox's 128-pixel maps, with their soft, stepped edges. |
-| `display.lighting` | desktop, Android | `enhanced` | the default | `xbox` | The Xbox's lighting (the table below). |
-| `display.scoreboard_background` | desktop, Android, original Xbox | `true` | the default | `false` | No panel behind the scoreboard's text, as on the Xbox. |
-| `display.high_res_hud` | desktop, Android | `true` | the default | `false` | The HUD drawn from the maps' own pictures. |
-| `display.high_res_text` | desktop, Android | `true` | the default | `false` | The menus' and the HUD's text in the maps' own bitmap fonts. |
-| `display.hud_safe_zone` | desktop, Android, original Xbox | `auto` | the default | `xbox` | The HUD 48 and 36 in from the screen's edges in split screen too. |
-| `display.performance_mode` | Steam Link (HALO_CONSOLE_PERFORMANCE_MODE) | `true` | the default | `false` | Everything drawn: no performance mode at the start. |
+| Setting | Builds | Default | Chupathingy sets | Xbox sets | Legendary sets | What the Xbox preset shows |
+| --- | --- | --- | --- | --- | --- | --- |
+| `display.shadow_resolution` | desktop, Android | `256` | the default | `128` | `512` | Objects' shadows drawn into the Xbox's 128-pixel maps, with their soft, stepped edges. |
+| `display.lighting` | desktop, Android | `enhanced` | the default | `xbox` | `max` | The Xbox's lighting (the table below). |
+| `display.scoreboard_background` | desktop, Android, original Xbox | `true` | the default | `false` | the default | No panel behind the scoreboard's text, as on the Xbox. |
+| `display.full_model_detail` | desktop, Android | `false` | the default | the default | `true` | Models at the game's own distance detail, as on the Xbox. |
+| `display.far_clip_distance` | desktop, Android | `1024.0` | the default | `1024` | `10000` | The world drawn as far as the Xbox drew it. |
+| `display.high_res_hud` | desktop, Android | `true` | the default | `false` | the default | The HUD drawn from the maps' own pictures. |
+| `display.high_res_text` | desktop, Android | `true` | the default | `false` | the default | The menus' and the HUD's text in the maps' own bitmap fonts. |
+| `display.hud_safe_zone` | desktop, Android, original Xbox | `auto` | the default | `xbox` | `xbox` | The HUD 48 and 36 in from the screen's edges in split screen too. |
+| `display.performance_mode` | Steam Link (HALO_CONSOLE_PERFORMANCE_MODE) | `true` | the default | `false` | `false` | Everything drawn: no performance mode at the start. |
 
 <!-- end of look table -->
 

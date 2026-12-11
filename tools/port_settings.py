@@ -130,8 +130,10 @@ SCREENS = {
             # CUSTOM shows once one is the player's own, and choosing it
             # keeps them: menu_functions.c's setting_text and setting_write)
             ("PRESET:", "display.preset",
-             [("XBOX", "xbox"), ("CHUPATHINGY", "chupathingy"), ("PERFORMANCE", "performance"), ("CUSTOM", "custom")],
-             "Xbox looks like the original game.\nPerformance draws less for a higher frame rate.", None),
+             [("XBOX", "xbox"), ("CHUPATHINGY", "chupathingy"), ("LEGENDARY", "legendary"),
+              ("PERFORMANCE", "performance"), ("CUSTOM", "custom")],
+             "Xbox looks like the original game.\nLegendary draws the most detail.\n"
+             "Performance draws less for a higher frame rate.", None),
             # (display.lighting: port_config.c's config_lighting_apply sets
             # the light effects, the doors, per-pixel lighting and the glow
             # again; CUSTOM shows once one is the player's own, set in

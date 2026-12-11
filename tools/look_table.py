@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 The Chupathingy contributors
 # SPDX-FileCopyrightText: 2026 Milenko x Horrible Dev
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The looks' table (display.preset's Xbox and Chupathingy), made from the code so it can't drift.
+"""The looks' table (display.preset's looks), made from the code so it can't drift.
 
 Reads port/linux/src/port_config.c: the settings each look sets
 (config_look_knobs), each setting's builds and default (the 64-bit
@@ -35,7 +35,7 @@ INCLUDE = tuning_table.INCLUDE
 
 BEGIN = "<!-- look table: made by tools/look_table.py, don't edit by hand -->"
 END = "<!-- end of look table -->"
-LOOKS = ("chupathingy", "xbox")
+LOOKS = ("chupathingy", "xbox", "legendary")
 LIGHTING_BEGIN = "<!-- lighting table: made by tools/look_table.py, don't edit by hand -->"
 LIGHTING_END = "<!-- end of lighting table -->"
 LEVELS = ("xbox", "enhanced", "max")
@@ -49,6 +49,8 @@ SHOWS = {
     "display.high_res_text": "The menus' and the HUD's text in the maps' own bitmap fonts.",
     "display.hud_safe_zone": "The HUD 48 and 36 in from the screen's edges in split screen too.",
     "display.performance_mode": "Everything drawn: no performance mode at the start.",
+    "display.full_model_detail": "Models at the game's own distance detail, as on the Xbox.",
+    "display.far_clip_distance": "The world drawn as far as the Xbox drew it.",
 }
 
 # The builds a setting is on when its platform flags don't say it (a
@@ -164,11 +166,12 @@ def look_cell(value):
 
 def table():
     lines = [BEGIN, "",
-             "| Setting | Builds | Default | Chupathingy sets | Xbox sets | What the Xbox preset shows |",
-             "| --- | --- | --- | --- | --- | --- |"]
+             "| Setting | Builds | Default | Chupathingy sets | Xbox sets | Legendary sets | "
+             "What the Xbox preset shows |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
     for row in rows():
         lines.append(f"| `{row['name']}` | {row['builds']} | `{row['default']}` | {look_cell(row['looks'][0])} | "
-                     f"{look_cell(row['looks'][1])} | {row['shows']} |")
+                     f"{look_cell(row['looks'][1])} | {look_cell(row['looks'][2])} | {row['shows']} |")
     lines += ["", END]
     return "\n".join(lines)
 

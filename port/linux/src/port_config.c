@@ -587,11 +587,13 @@ static const struct config_setting config_settings[] =
 		_platform_all | _platform_xbox,
 		"How the game looks and what it costs to draw. \"xbox\" is the original\n"
 		"game's look. \"chupathingy\" is the best this port draws.\n"
-		"\"performance\" turns the heaviest drawing down. A setting you set\n"
-		"yourself keeps your value, and the menus show CUSTOM. Drawing only,\n"
-		"never how the game plays (docs/settings.md lists what each sets). The\n"
-		"original Xbox, the Xbox 360 and the Wii U start at \"xbox\", the Steam\n"
-		"Link at \"performance\", the others at \"chupathingy\". Changes at once." },
+		"\"legendary\" draws the most: larger shadows, more light and every\n"
+		"model at its full detail. \"performance\" turns the heaviest drawing\n"
+		"down. A setting you set yourself keeps your value, and the menus show\n"
+		"CUSTOM. Drawing only, never how the game plays (docs/settings.md lists\n"
+		"what each sets). The original Xbox, the Xbox 360 and the Wii U start at\n"
+		"\"xbox\", the Steam Link at \"performance\", the others at\n"
+		"\"chupathingy\". Changes at once." },
 	/* (config_lighting_apply: the level fills in the settings it names that
 	the player has not set; display.preset gives it: Xbox's is "xbox") */
 	{ "display.lighting", _config_string, "\"enhanced\"", "HALO_LIGHTING", _environment_value, _platform_all,
@@ -5623,7 +5625,7 @@ static const struct
 	is hud_draw.c's hud_safe_zone_margins) */
 	{ "display.hud_safe_zone", { "xbox", "pc", "auto", NULL }, NULL },
 	/* (the log line for another word is config_preset_read's, which uses the default) */
-	{ "display.preset", { "xbox", "chupathingy", "performance", NULL }, NULL },
+	{ "display.preset", { "xbox", "chupathingy", "legendary", "performance", NULL }, NULL },
 	/* (the log line for another word is config_lighting_apply's, which uses "enhanced") */
 	{ "display.lighting", { "xbox", "enhanced", "max", NULL }, NULL },
 #if HALO_MPBOTS
@@ -5795,20 +5797,22 @@ enum
 	_preset_xbox,
 	_preset_chupathingy,
 	_preset_performance,
+	_preset_legendary,
 	NUMBER_OF_PRESETS
 };
 
-static const char *const config_presets[NUMBER_OF_PRESETS] = { "xbox", "chupathingy", "performance" };
+static const char *const config_presets[NUMBER_OF_PRESETS] = { "xbox", "chupathingy", "performance", "legendary" };
 
 /* the looks (config_look_knobs' columns) */
 enum
 {
 	_look_chupathingy,
 	_look_xbox,
+	_look_legendary,
 	NUMBER_OF_LOOKS
 };
 
-static const char *const config_looks[NUMBER_OF_LOOKS] = { "chupathingy", "xbox" };
+static const char *const config_looks[NUMBER_OF_LOOKS] = { "chupathingy", "xbox", "legendary" };
 
 /* the preset now (config_preset_read), -1 before the file is read and on
 a build without display.preset */
@@ -5823,7 +5827,17 @@ static int config_preset_default(void)
 /* a preset's look: Performance keeps the build's own */
 static int config_preset_look(int preset)
 {
-	return preset == _preset_xbox ? _look_xbox : preset == _preset_chupathingy ? _look_chupathingy : DEFAULT_LOOK;
+	switch (preset)
+	{
+	case _preset_xbox:
+		return _look_xbox;
+	case _preset_legendary:
+		return _look_legendary;
+	case _preset_chupathingy:
+		return _look_chupathingy;
+	default:
+		return DEFAULT_LOOK;
+	}
 }
 
 /* where a knob's value came from, as the summary writes it after the value */
@@ -5885,24 +5899,27 @@ static const struct
 	at the Xbox's own vblank: with "adaptive" the Xbox held a frame in
 	Present for seconds in online games (warthog-xbox #187) */
 	const char *xbox_performance;
+	/* the value Legendary gives it: NULL leaves the default (the Xbox and
+	Chupathingy presets set none) */
+	const char *legendary;
 } config_tuning_knobs[] =
 {
-	{ "display.dynamic_light_limit", "lights", _tuning_limit, 0, TUNING_MAXIMUM_LIGHTS, "8", "2" },
-	{ "display.specular_light_limit", "specular", _tuning_limit, 0, TUNING_MAXIMUM_LIGHTS, "2", "1" },
-	{ "display.particle_limit", "particles", _tuning_limit, 0, TUNING_MAXIMUM_PARTICLES, "1024", "512" },
-	{ "display.particle_ticks", "particle_ticks", 0, 0, 0, "true", NULL },
-	{ "display.shadow_resolution", "shadows", 0, 0, 0, "128", NULL },
-	{ "display.anisotropic_filtering", "aniso", 0, 0, 0, "0", NULL },
-	{ "display.anti_aliasing", "aa", 0, 0, 0, "off", NULL },
-	{ "display.per_pixel_lighting", "per_pixel", 0, 0, 0, "false", NULL },
-	{ "display.light_effects", "light_effects", 0, 0, 0, "off", NULL },
-	{ "display.resolution_scaling", "scaling", 0, 0, 0, "original", NULL },
-	{ "tuning.present_mode", "present", _tuning_words, 0, 0, NULL, NULL },
-	{ "tuning.particle_thinning", "thinning", 0, 1, 4, NULL, "2" },
-	{ "tuning.effects", "effects", _tuning_words, 0, 0, NULL, "minimal" },
-	{ "tuning.shadow_pixels", "shadow_pixels", 0, 30, 400, NULL, "120" },
-	{ "tuning.object_cull_pixels", "cull_pixels", 0, 0, 16, NULL, "8" },
-	{ "tuning.texture_cache", "texture_cache", _tuning_megabytes, 19, 512, NULL, NULL },
+	{ "display.dynamic_light_limit", "lights", _tuning_limit, 0, TUNING_MAXIMUM_LIGHTS, "8", "2", "128" },
+	{ "display.specular_light_limit", "specular", _tuning_limit, 0, TUNING_MAXIMUM_LIGHTS, "2", "1", "128" },
+	{ "display.particle_limit", "particles", _tuning_limit, 0, TUNING_MAXIMUM_PARTICLES, "1024", "512", "8192" },
+	{ "display.particle_ticks", "particle_ticks", 0, 0, 0, "true", NULL, NULL },
+	{ "display.shadow_resolution", "shadows", 0, 0, 0, "128", NULL, "512" },
+	{ "display.anisotropic_filtering", "aniso", 0, 0, 0, "0", NULL, "16" },
+	{ "display.anti_aliasing", "aa", 0, 0, 0, "off", NULL, "msaa4x" },
+	{ "display.per_pixel_lighting", "per_pixel", 0, 0, 0, "false", NULL, "true" },
+	{ "display.light_effects", "light_effects", 0, 0, 0, "off", NULL, "high" },
+	{ "display.resolution_scaling", "scaling", 0, 0, 0, "original", NULL, "native" },
+	{ "tuning.present_mode", "present", _tuning_words, 0, 0, NULL, NULL, "vblank" },
+	{ "tuning.particle_thinning", "thinning", 0, 1, 4, NULL, "2", "1" },
+	{ "tuning.effects", "effects", _tuning_words, 0, 0, NULL, "minimal", "full" },
+	{ "tuning.shadow_pixels", "shadow_pixels", 0, 30, 400, NULL, "120", "400" },
+	{ "tuning.object_cull_pixels", "cull_pixels", 0, 0, 16, NULL, "8", "0" },
+	{ "tuning.texture_cache", "texture_cache", _tuning_megabytes, 19, 512, NULL, NULL, NULL },
 };
 
 #define NUMBER_OF_TUNING_KNOBS (sizeof(config_tuning_knobs) / sizeof(config_tuning_knobs[0]))
@@ -5923,6 +5940,8 @@ static signed char config_touched[NUMBER_OF_CONFIG_SETTINGS];
 /* the value a preset gives a knob on this build (NULL: its default) */
 static const char *config_tuning_knob_preset(size_t knob, int preset)
 {
+	if (preset == _preset_legendary)
+		return config_tuning_knobs[knob].legendary;
 	if (preset != _preset_performance)
 		return NULL;
 #ifdef HALO_XBOX_CONSOLE
@@ -5962,7 +5981,9 @@ static void config_value_as_text(long index, char *text, size_t size)
 	}
 }
 
-/* a setting's default as text, a string's without its quotes */
+/* a setting's default as text, a string's without its quotes, a real's as
+config_value_as_text writes the value ("1024.0" as "1024", so the two
+compare) */
 static void config_default_as_text(long index, char *text, size_t size)
 {
 	const char *value = config_settings[index].default_value;
@@ -5970,6 +5991,8 @@ static void config_default_as_text(long index, char *text, size_t size)
 
 	if (config_settings[index].type == _config_string && length >= 2 && value[0] == '"')
 		snprintf(text, size, "%.*s", (int)(length - 2), value + 1);
+	else if (config_settings[index].type == _config_real)
+		snprintf(text, size, "%.15g", strtod(value, NULL));
 	else
 		snprintf(text, size, "%s", value);
 }
@@ -6082,20 +6105,25 @@ static const struct
 	const char *look[NUMBER_OF_LOOKS];
 } config_look_knobs[] =
 {
-	{ "display.shadow_resolution", "shadows", { NULL, "128" } },
+	{ "display.shadow_resolution", "shadows", { NULL, "128", "512" } },
 	/* (the light effects, the doors and the rest: the lighting's level,
 	config_lighting_knobs) */
-	{ "display.lighting", "lighting", { NULL, "xbox" } },
-	{ "display.scoreboard_background", "scoreboard_panel", { NULL, "false" } },
+	{ "display.lighting", "lighting", { NULL, "xbox", "max" } },
+	{ "display.scoreboard_background", "scoreboard_panel", { NULL, "false", "true" } },
+	/* (Legendary's detail: every model at full detail at any distance, and
+	the world drawn far as the engine takes it; the Xbox looked like the
+	defaults) */
+	{ "display.full_model_detail", "full_model_detail", { NULL, "false", "true" } },
+	{ "display.far_clip_distance", "far_clip", { NULL, "1024", "10000" } },
 #if !defined(HALO_CONSOLE_NO_HIRES) && !defined(HALO_XBOX360_CONSOLE)
-	{ "display.high_res_hud", "high_res_hud", { NULL, "false" } },
+	{ "display.high_res_hud", "high_res_hud", { NULL, "false", "true" } },
 #endif
 #ifndef HALO_CONSOLE_NO_HIRES
-	{ "display.high_res_text", "high_res_text", { NULL, "false" } },
+	{ "display.high_res_text", "high_res_text", { NULL, "false", "true" } },
 #endif
-	{ "display.hud_safe_zone", "safe_zone", { NULL, "xbox" } },
+	{ "display.hud_safe_zone", "safe_zone", { NULL, "xbox", "xbox" } },
 #ifdef HALO_CONSOLE_PERFORMANCE_MODE
-	{ "display.performance_mode", "performance_mode", { NULL, "false" } },
+	{ "display.performance_mode", "performance_mode", { NULL, "false", "false" } },
 #endif
 };
 
@@ -6537,7 +6565,7 @@ static void config_tuning_apply(long changed)
 		{
 			const char *preset_value = config_tuning_knob_preset(knob, preset);
 
-			if (preset_value && (flags & _tuning_limit))
+			if (preset_value && preset == _preset_performance && (flags & _tuning_limit))
 			{
 				long build_default = strtol(fallback, NULL, 10);
 
@@ -8367,7 +8395,7 @@ static void config_preset_expected(int preset, long index, char *text, size_t si
 		if (config_tuning_setting(knob) != index)
 			continue;
 		value = config_tuning_knob_preset(knob, preset);
-		if (value && (config_tuning_knobs[knob].flags & _tuning_limit))
+		if (preset == _preset_performance && value && (config_tuning_knobs[knob].flags & _tuning_limit))
 		{
 			long build_default = strtol(text, NULL, 10);
 

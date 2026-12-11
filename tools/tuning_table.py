@@ -76,18 +76,19 @@ def preset_value(text):
 
 
 def knobs(source):
-    """config_tuning_knobs' rows: dicts of name, short, flags, minimum, maximum, performance (the PC's) and
-    xbox_performance (the original Xbox's column)."""
+    """config_tuning_knobs' rows: dicts of name, short, flags, minimum, maximum, performance (the PC's),
+    xbox_performance (the original Xbox's column) and legendary (Legendary's)."""
     table = source[source.index("} config_tuning_knobs[] =") :]
     table = table[: table.index("};")]
     rows = []
     for match in re.finditer(r'\{\s*"([^"]+)",\s*"([^"]+)",\s*([^,]+),\s*([^,]+),\s*([^,]+),\s*(NULL|"[^"]*"),'
-                             r'\s*(NULL|"[^"]*")\s*\}', table):
+                             r'\s*(NULL|"[^"]*"),\s*(NULL|"[^"]*")\s*\}', table):
         rows.append({
             "name": match.group(1), "short": match.group(2), "flags": match.group(3).strip(),
             "minimum": match.group(4).strip(), "maximum": match.group(5).strip(),
             "performance": preset_value(match.group(6)),
             "xbox_performance": preset_value(match.group(7)),
+            "legendary": preset_value(match.group(8)),
         })
     if not rows:
         raise ValueError("no knobs found in port_config.c")

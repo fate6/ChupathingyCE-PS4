@@ -195,7 +195,7 @@ static const char *const background_choices[] = { "auto", "plain", "cellwall", N
 static const char *const background_names[] = { "AUTO", "PLAIN", "CELLWALL", NULL };
 /* display.preset's (port_config.c's config_presets_apply), as the row steps
 through them */
-static const char *const preset_choices[] = { "xbox", "chupathingy", "performance", NULL };
+static const char *const preset_choices[] = { "xbox", "chupathingy", "legendary", "performance", NULL };
 /* display.lighting's (port_config.c's config_lighting_apply) */
 static const char *const lighting_choices[] = { "xbox", "enhanced", "max", NULL };
 /* display.hdr's (d3d8_gl.c, xgpu_tone_map.h): the paper white and the UI's
