@@ -566,10 +566,18 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 	}
 	else
 	{
-		source_image = back_buffer->image;
 		source_width = back_buffer->key.pixel_width;
 		source_height = back_buffer->key.pixel_height;
-		host_vk_target_transition(command, back_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+		if (back_buffer->samples > 1)
+		{
+			host_vk_target_resolve(command, back_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+			source_image = back_buffer->resolve_image;
+		}
+		else
+		{
+			source_image = back_buffer->image;
+			host_vk_target_transition(command, back_buffer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+		}
 	}
 	barrier.srcAccessMask = 0;
 	barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;

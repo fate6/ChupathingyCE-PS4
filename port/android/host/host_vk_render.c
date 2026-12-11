@@ -240,9 +240,61 @@ void host_vk_target_transition(VkCommandBuffer command, struct host_vk_target *t
 	target->layout = layout;
 }
 
+/* a multisampled target's pixels into its single-sample image, outside a rendering; the image is left in layout,
+ * which the caller reads (SHADER_READ_ONLY or TRANSFER_SRC). A target of one sample a pixel returns its own view. */
+VkImageView host_vk_target_resolve(VkCommandBuffer command, struct host_vk_target *target, VkImageLayout layout)
+{
+	VkImageResolve region;
+
+	if (!target)
+		return VK_NULL_HANDLE;
+	if (target->samples <= 1 || !target->resolve_image)
+		return target->view;
+	if (target->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+		host_vk_target_transition(command, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+	if (target->resolve_layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+	{
+		barrier_image(command, target->resolve_image, VK_IMAGE_ASPECT_COLOR_BIT, target->resolve_layout,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+		target->resolve_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+	}
+	memset(&region, 0, sizeof(region));
+	region.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	region.srcSubresource.layerCount = 1;
+	region.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+	region.dstSubresource.layerCount = 1;
+	region.extent.width = target->key.pixel_width;
+	region.extent.height = target->key.pixel_height;
+	region.extent.depth = 1;
+	vkCmdResolveImage(command, target->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target->resolve_image,
+		VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+	if (layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+	{
+		barrier_image(command, target->resolve_image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			layout, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+			layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL ? VK_ACCESS_SHADER_READ_BIT : VK_ACCESS_TRANSFER_READ_BIT);
+		target->resolve_layout = layout;
+	}
+	return target->resolve_view;
+}
+
 static unsigned bucket_of(uint32_t data)
 {
 	return (data >> 4) % HOST_VK_TARGET_BUCKETS;
+}
+
+VkSampleCountFlagBits host_vk_sample_count(uint32_t samples)
+{
+	VkSampleCountFlags supported = host_vk.properties.limits.framebufferColorSampleCounts &
+		host_vk.properties.limits.framebufferDepthSampleCounts;
+
+	if (samples >= 8 && (supported & VK_SAMPLE_COUNT_8_BIT))
+		return VK_SAMPLE_COUNT_8_BIT;
+	if (samples >= 4 && (supported & VK_SAMPLE_COUNT_4_BIT))
+		return VK_SAMPLE_COUNT_4_BIT;
+	if (samples >= 2 && (supported & VK_SAMPLE_COUNT_2_BIT))
+		return VK_SAMPLE_COUNT_2_BIT;
+	return VK_SAMPLE_COUNT_1_BIT;
 }
 
 uint32_t host_vk_memory_type(uint32_t bits, VkMemoryPropertyFlags preferred)
@@ -333,6 +385,7 @@ struct host_vk_target *host_vk_target_get(const struct vk_surface *surface)
 	target->key = *surface;
 	target->layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	target->aspect = depth ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+	target->samples = surface->samples ? surface->samples : 1;
 	info.imageType = VK_IMAGE_TYPE_2D;
 	info.format = depth ? B.depth_format : B.color_format;
 	info.extent.width = surface->pixel_width;
@@ -340,7 +393,7 @@ struct host_vk_target *host_vk_target_get(const struct vk_surface *surface)
 	info.extent.depth = 1;
 	info.mipLevels = 1;
 	info.arrayLayers = 1;
-	info.samples = VK_SAMPLE_COUNT_1_BIT;
+	info.samples = host_vk_sample_count(target->samples);
 	info.tiling = VK_IMAGE_TILING_OPTIMAL;
 	info.usage = depth ? depth_usage : color_usage;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -367,17 +420,50 @@ struct host_vk_target *host_vk_target_get(const struct vk_surface *surface)
 	view.subresourceRange.layerCount = 1;
 	if (!HOST_VK_CHECK(vkCreateImageView(B.device, &view, NULL, &target->view)))
 		goto fail;
+	/* a screen buffer's colour target: its resolved (single-sample) copy, which sampling and the present read */
+	if (!depth && target->samples > 1)
+	{
+		VkImageCreateInfo resolve = info;
+		VkMemoryRequirements resolve_requirements;
+		VkMemoryAllocateInfo resolve_allocation = allocation;
+		VkImageViewCreateInfo resolve_view = view;
+
+		resolve.samples = VK_SAMPLE_COUNT_1_BIT;
+		resolve.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		resolve.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+		if (!HOST_VK_CHECK(vkCreateImage(B.device, &resolve, NULL, &target->resolve_image)))
+			goto fail;
+		vkGetImageMemoryRequirements(B.device, target->resolve_image, &resolve_requirements);
+		resolve_allocation.allocationSize = resolve_requirements.size;
+		resolve_allocation.memoryTypeIndex = host_vk_memory_type(resolve_requirements.memoryTypeBits,
+			VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+		if (resolve_allocation.memoryTypeIndex == UINT32_MAX ||
+			!HOST_VK_CHECK(vkAllocateMemory(B.device, &resolve_allocation, NULL, &target->resolve_memory)) ||
+			!HOST_VK_CHECK(vkBindImageMemory(B.device, target->resolve_image, target->resolve_memory, 0)))
+			goto fail;
+		resolve_view.image = target->resolve_image;
+		resolve_view.format = B.color_format;
+		if (!HOST_VK_CHECK(vkCreateImageView(B.device, &resolve_view, NULL, &target->resolve_view)))
+			goto fail;
+		target->resolve_layout = VK_IMAGE_LAYOUT_UNDEFINED;
+	}
 	target->next_in_bucket = B.buckets[bucket];
 	B.buckets[bucket] = target;
 	B.images++;
-	host_logf(HOST_LOG_INFO, "vk: %s target %08x, %ux%u (the game's %ux%u), image %u", depth ? "depth" : "colour",
+	host_logf(HOST_LOG_INFO, "vk: %s target %08x, %ux%u (the game's %ux%u), image %u, %u samples", depth ? "depth" : "colour",
 		(unsigned)surface->data, (unsigned)surface->pixel_width, (unsigned)surface->pixel_height,
-		(unsigned)surface->width, (unsigned)surface->height, B.images);
+		(unsigned)surface->width, (unsigned)surface->height, B.images, (unsigned)target->samples);
 	/* the clear is recorded outside any rendering: the one open is the game's, and is ended first */
 	host_vk_rendering_end();
 	target_clear_first(target);
 	return target;
 fail:
+	if (target->resolve_view)
+		vkDestroyImageView(B.device, target->resolve_view, NULL);
+	if (target->resolve_memory)
+		vkFreeMemory(B.device, target->resolve_memory, NULL);
+	if (target->resolve_image)
+		vkDestroyImage(B.device, target->resolve_image, NULL);
 	if (target->view)
 		vkDestroyImageView(B.device, target->view, NULL);
 	if (target->memory)
@@ -474,7 +560,13 @@ is bound, since a pipeline must match the rendering's attachments), made the fir
 triangle that covers the viewport from gl_VertexIndex; the scissor makes the rectangle; the colour is a push constant. */
 static VkPipeline clear_pipeline(uint32_t mask, int has_depth)
 {
-	VkPipeline *slot = &B.clear_pipelines[mask][has_depth != 0];
+	unsigned samples_slot;
+	VkSampleCountFlagBits samples = B.color ? host_vk_sample_count(B.color->samples) : VK_SAMPLE_COUNT_1_BIT;
+	VkPipeline *slot;
+
+	samples_slot = samples == VK_SAMPLE_COUNT_8_BIT ? 3 : samples == VK_SAMPLE_COUNT_4_BIT ? 2 :
+		samples == VK_SAMPLE_COUNT_2_BIT ? 1 : 0;
+	slot = &B.clear_pipelines[samples_slot][mask][has_depth != 0];
 	VkPipelineShaderStageCreateInfo stages[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO },
 		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
 	VkPipelineVertexInputStateCreateInfo vertex_input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
@@ -507,7 +599,7 @@ static VkPipeline clear_pipeline(uint32_t mask, int has_depth)
 	raster.cullMode = VK_CULL_MODE_NONE;
 	raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 	raster.lineWidth = 1.0f;
-	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	multisample.rasterizationSamples = samples;
 	/* depth and stencil untouched: tests and writes off */
 	memset(&blend_attachment, 0, sizeof(blend_attachment));
 	blend_attachment.colorWriteMask = mask;

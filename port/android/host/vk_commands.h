@@ -79,6 +79,8 @@ struct vk_surface
 	uint32_t pixel_width;
 	uint32_t pixel_height;
 	uint32_t kind;
+	/* 1, or the samples a pixel of a screen buffer (display.anti_aliasing) */
+	uint32_t samples;
 };
 
 /* the surfaces later commands draw into (either can be VK_SURFACE_NONE) */

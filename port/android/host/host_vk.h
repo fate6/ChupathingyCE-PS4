@@ -92,7 +92,7 @@ as a Vulkan function */
 	X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
 	X(vkUpdateDescriptorSets) X(vkCmdBindDescriptorSets) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) X(vkCmdSetDepthBias) \
 	X(vkCmdSetBlendConstants) X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkCmdSetStencilReference) \
-	X(vkCreateSampler) X(vkDestroySampler) X(vkCmdCopyBufferToImage) X(vkCmdCopyImage) \
+	X(vkCreateSampler) X(vkDestroySampler) X(vkCmdCopyBufferToImage) X(vkCmdCopyImage) X(vkCmdResolveImage) \
 	X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
 	X(vkCmdCopyQueryPoolResults)
 
@@ -116,6 +116,12 @@ struct host_vk_target
 	VkImageView view;
 	VkImageLayout layout;
 	VkImageAspectFlags aspect;
+	/* 1, or the samples a pixel it is made with; the resolved (single-sample) copy of a colour one */
+	uint32_t samples;
+	VkImage resolve_image;
+	VkDeviceMemory resolve_memory;
+	VkImageView resolve_view;
+	VkImageLayout resolve_layout;
 	/* the number of the latest command that bound it (B.target_clock): which target a texture's address names, and whether a mip
 	composite is out of date */
 	uint64_t bound;
@@ -196,7 +202,7 @@ struct host_vk_backend
 	/* the built-in pipeline of clears of some channels only */
 	VkPipelineLayout clear_layout;
 	VkShaderModule clear_vertex, clear_fragment;
-	VkPipeline clear_pipelines[16][2]; /* by colour write mask, and whether a depth buffer is bound */
+	VkPipeline clear_pipelines[4][16][2]; /* by samples a pixel, colour write mask, and whether a depth buffer is bound */
 
 	/* counted for the log line every 60 frames, and in total */
 	struct host_vk_counts
@@ -270,6 +276,11 @@ int host_vk_check(VkResult result, const char *call);
 void host_vk_wait_fence(VkFence fence, const char *what, uint64_t number);
 /* the transition of a target to a layout (outside a rendering) */
 void host_vk_target_transition(VkCommandBuffer command, struct host_vk_target *target, VkImageLayout layout);
+/* a target's samples a pixel as Vulkan's flag, no more than the device draws */
+VkSampleCountFlagBits host_vk_sample_count(uint32_t samples);
+/* a multisampled target's pixels into its single-sample image (outside a rendering), which is left in layout;
+ * VK_NULL_HANDLE's view (the target's own) when it is not multisampled */
+VkImageView host_vk_target_resolve(VkCommandBuffer command, struct host_vk_target *target, VkImageLayout layout);
 /* ends the open rendering, if any */
 void host_vk_rendering_end(void);
 /* the target for a surface of a command, made (and cleared) the first time; NULL if there is none */

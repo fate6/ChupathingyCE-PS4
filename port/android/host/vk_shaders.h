@@ -198,6 +198,8 @@ struct vk_pipeline_state
 	uint32_t blend_enable, source_color_factor, destination_color_factor, color_op;
 	uint32_t source_alpha_factor, destination_alpha_factor, alpha_op, color_write_mask;
 	uint32_t color_format, depth_format;
+	/* the samples a pixel of the rendering's attachments (host_vk_draw.c fills it from the bound target) */
+	uint32_t samples;
 	uint32_t binding_count;
 	struct { uint32_t stride, rate; } bindings[VK_PIPELINE_VERTEX_BINDINGS];
 	struct { uint32_t format, binding, offset; } attributes[VK_PIPELINE_VERTEX_ATTRIBUTES];

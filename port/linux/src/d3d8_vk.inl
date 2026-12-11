@@ -159,6 +159,10 @@ static long vk_target_pixel(float coordinate, int axis)
 
 /* a surface as the host knows it; NONE for none. A surface that is not a depth format
 is not a depth buffer (d3d8_gl.c leaves it unbound) */
+/* the samples a pixel the screen's targets are made with (display.anti_aliasing: msaa2x, 4x or 8x;
+1 otherwise) */
+static uint32_t vk_samples = 1;
+
 static void surface_describe(const D3DSurface *surface, BOOL depth_only, struct vk_surface *out, float scale_out[2])
 {
 	unsigned long width, height;
@@ -179,6 +183,10 @@ static void surface_describe(const D3DSurface *surface, BOOL depth_only, struct 
 	out->pixel_width = (uint32_t)(width * scale[0] + 0.5f);
 	out->pixel_height = (uint32_t)(height * scale[1] + 0.5f);
 	out->kind = depth ? VK_SURFACE_DEPTH : VK_SURFACE_COLOR;
+	/* (multisampling is the screen's: its back buffer and depth buffer, as d3d8_gl.c's render_target_multisample) */
+	out->samples = 1;
+	if (vk_samples > 1 && (surface->Data == device.back_buffer.Data || surface->Data == device.depth_buffer.Data))
+		out->samples = vk_samples;
 	scale_out[0] = scale[0];
 	scale_out[1] = scale[1];
 }
@@ -2303,6 +2311,12 @@ static BOOL vk_initialize(void)
 		return FALSE;
 	}
 	platform_log("renderer: %s", line);
+	{
+		const char *aa = config_string("display.anti_aliasing");
+
+		vk_samples = !strcmp(aa, "msaa8x") ? 8 : !strcmp(aa, "msaa4x") ? 4 : !strcmp(aa, "msaa2x") ? 2 : 1;
+		platform_log("vk: %u samples a pixel (display.anti_aliasing = \"%s\")", vk_samples, aa);
+	}
 	/* (the pipeline cache and the shader cache are written at the exit) */
 	atexit(host_vk_exit);
 	/* (gl_initialize's: the game memory writes that make textures stale, the attributes' w, and the debug settings) */

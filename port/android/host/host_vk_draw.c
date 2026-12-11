@@ -526,7 +526,12 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		skipped(&B.counts.draws_skipped_other, "more bindings than a draw can have");
 		return;
 	}
-	pipeline = host_vk_pipeline_find(draw->vertex_shader, draw->pixel_shader, &draw->state);
+	{
+		struct vk_pipeline_state state = draw->state;
+
+		state.samples = B.color ? B.color->samples : (B.depth ? B.depth->samples : 1);
+		pipeline = host_vk_pipeline_find(draw->vertex_shader, draw->pixel_shader, &state);
+	}
 	if (!pipeline)
 		return;
 	if (!B.color && !B.depth)
@@ -610,12 +615,35 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 				/* the target being drawn into cannot be sampled in the same rendering */
 				if (target && target != B.color)
 				{
-					if (target->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+					if (target->samples > 1)
 					{
-						host_vk_rendering_end();
-						host_vk_target_transition(host_vk_frame_command(), target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+						if (target->key.kind == VK_SURFACE_DEPTH)
+						{
+							/* (Vulkan resolves no depth: a multisampled screen depth buffer cannot be sampled) */
+							static int said;
+
+							if (!said)
+							{
+								said = 1;
+								host_logf(HOST_LOG_WARN, "vk: a multisampled depth target is sampled; the draw reads the dummy");
+							}
+						}
+						else
+						{
+							host_vk_rendering_end();
+							view = host_vk_target_resolve(host_vk_frame_command(), target,
+								VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+						}
 					}
-					view = target->view;
+					else
+					{
+						if (target->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+						{
+							host_vk_rendering_end();
+							host_vk_target_transition(host_vk_frame_command(), target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+						}
+						view = target->view;
+					}
 				}
 			}
 			if (view)
