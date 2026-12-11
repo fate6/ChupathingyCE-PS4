@@ -28,6 +28,7 @@ void *host_vk_window;
 int host_vk_present_marker;
 int host_vk_self_test;
 int host_vk_present_mode = HOST_VK_PRESENT_VBLANK;
+int host_vk_async_pipelines;
 
 #define B host_vkb
 

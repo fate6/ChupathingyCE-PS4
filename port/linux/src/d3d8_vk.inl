@@ -2296,6 +2296,7 @@ static BOOL vk_initialize(void)
 	host_vk_window = vk.window;
 #ifdef HALO_X32_GUEST
 	host_vk_set_debug(config_boolean("debug.vk_present_marker"), config_boolean("debug.vk_self_test"));
+	host_vk_set_async(config_boolean("display.vk_async"));
 #else
 	host_vk_present_marker = config_boolean("debug.vk_present_marker");
 	host_vk_self_test = config_boolean("debug.vk_self_test");
@@ -2316,6 +2317,9 @@ static BOOL vk_initialize(void)
 
 		vk_samples = !strcmp(aa, "msaa8x") ? 8 : !strcmp(aa, "msaa4x") ? 4 : !strcmp(aa, "msaa2x") ? 2 : 1;
 		platform_log("vk: %u samples a pixel (display.anti_aliasing = \"%s\")", vk_samples, aa);
+		platform_log("vk: new pipelines %s (display.vk_async)",
+			config_boolean("display.vk_async") ? "are made on the compile thread; the draw is skipped until ready" :
+			"hold their draw until made");
 	}
 	/* (the pipeline cache and the shader cache are written at the exit) */
 	atexit(host_vk_exit);

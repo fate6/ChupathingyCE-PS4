@@ -20,6 +20,7 @@ extern PFN_vkGetInstanceProcAddr dxvk_ps4_vk_get_instance_proc_addr(void);
 extern int host_vk_present_marker;
 extern int host_vk_self_test;
 extern int host_vk_present_mode;
+extern int host_vk_async_pipelines;
 
 PFN_vkGetInstanceProcAddr host_vk_driver_open(const char *setting, char *description, size_t size)
 {
@@ -57,4 +58,9 @@ void host_vk_set_debug(int marker, int self_test)
 {
 	host_vk_present_marker = marker;
 	host_vk_self_test = self_test;
+}
+
+void host_vk_set_async(int async)
+{
+	host_vk_async_pipelines = async;
 }

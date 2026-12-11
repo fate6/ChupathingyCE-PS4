@@ -31,6 +31,8 @@ a pipeline (a module made from a file by find is, briefly: it takes fractions of
 #include "host.h"
 #include "host_vk.h"
 
+#include <unistd.h>
+
 #include "glslang/Include/glslang_c_interface.h"
 #include "glslang/Public/resource_limits_c.h"
 
@@ -776,18 +778,19 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 			pthread_cond_signal(&S.wake);
 		}
 	}
-	/* Not made yet: made now, by the draw that needs it, rather than the draw left out until the thread gets to it. Its
-	shaders are made (the draw has their handles), and with the driver's cache warm a pipeline takes well under a
-	millisecond, where leaving the draw out showed as the sky and whole passes flashing for the first seconds of a map,
-	and after each new effect. One the thread is making already is waited for. */
-	if (pipeline && pipeline->status == PIPELINE_QUEUED)
+	/* Not made yet: made now, by the draw that needs it (which waits), or left to the compile thread, the draw
+	skipped this frame (display.vk_async: no hitch, a frame or two of a missing pass, the emulators' async shaders) */
+	if (!host_vk_async_pipelines)
 	{
-		pipeline_unqueue(pipeline);
-		compile_pipeline_item(pipeline);
-		S.pipelines_made_at_draw++;
+		if (pipeline && pipeline->status == PIPELINE_QUEUED)
+		{
+			pipeline_unqueue(pipeline);
+			compile_pipeline_item(pipeline);
+			S.pipelines_made_at_draw++;
+		}
+		while (pipeline && pipeline->status == PIPELINE_MAKING)
+			pthread_cond_wait(&S.pipeline_done, &S.lock);
 	}
-	while (pipeline && pipeline->status == PIPELINE_MAKING)
-		pthread_cond_wait(&S.pipeline_done, &S.lock);
 	if (pipeline && pipeline->status == PIPELINE_READY)
 	{
 		B.counts.draws_ready++;
@@ -1373,8 +1376,10 @@ void host_vk_services_start(void)
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
 #if defined(__ORBIS__)
-	/* (the port's save folder, port/ps4/host/host.h's HOST_SAVE_ROOT) */
-	const char *internal = "/data/OpenCE/save/vk_cache";
+	/* (the port's save folder, port/ps4/host/host.h's HOST_SAVE_ROOT; a cold-cache
+	test starts from empty with the file /data/OpenCE/vk-cold) */
+	const char *internal = access("/data/OpenCE/vk-cold", F_OK) == 0 ? "/data/OpenCE/save/vk_cache_cold" :
+		"/data/OpenCE/save/vk_cache";
 #else
 	const char *internal = SDL_GetAndroidInternalStoragePath();
 #endif

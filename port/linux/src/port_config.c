@@ -1083,6 +1083,11 @@ static const struct config_setting config_settings[] =
 		"(Zink on RADV), or \"vulkan\", the game's Vulkan renderer on the same RADV.\n"
 		"If Vulkan cannot start, this start draws with OpenGL ES; the setting stays,\n"
 		"so the next start tries Vulkan again. Read when Chupathingy starts." },
+	{ "display.vk_async", _config_boolean, "true", "HALO_VK_ASYNC", _environment_value, _platform_console_gl,
+		"Vulkan: a new pipeline is made on the compile thread while the game goes on,\n"
+		"and the one draw that needs it waits for the next frame (a brief missing\n"
+		"pass rather than a stutter). false holds the frame until it is made. Read\n"
+		"when Chupathingy starts." },
 	{ "debug.vk_validation", _config_boolean, "false", "HALO_VK_VALIDATION", _environment_value, _platform_console_gl,
 		"The Vulkan validation layer, when the build carries it: the renderer's\n"
 		"mistakes in the log. Slow. Read when Chupathingy starts." },

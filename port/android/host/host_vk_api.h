@@ -50,6 +50,8 @@ unsigned host_vk_validation_errors(void);
 settings the backend reads are set through these) */
 void host_vk_set_present_mode(int mode);
 void host_vk_set_debug(int marker, int self_test);
+/* new pipelines made on the compile thread, the draw skipped until ready (display.vk_async) */
+void host_vk_set_async(int async);
 #endif
 
 /* the game draws with Vulkan (set before the window is made: sdl_platform.c) */
@@ -68,5 +70,8 @@ present mode follows it, made again when it changes */
 #define HOST_VK_PRESENT_VBLANK 1
 #define HOST_VK_PRESENT_ADAPTIVE 2
 extern int host_vk_present_mode;
+/* display.vk_async: 0 waits at the draw for a new pipeline (a hitch); 1 leaves the draw out until
+the compile thread has it (no hitch, a frame or two of a missing pass) */
+extern int host_vk_async_pipelines;
 
 #endif
