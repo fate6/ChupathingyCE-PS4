@@ -237,6 +237,10 @@ anti-aliasing. The server draws nothing: the Xbox's. */
 #elif defined(HALO_64BIT) && !defined(HALO_ANDROID)
 #define DEFAULT_ANTI_ALIASING "\"msaa2x\""
 #define DEFAULT_SHADOW_RESOLUTION "256"
+#elif defined(HALO_PS4)
+/* (the PS4's GPU has the room: 2 samples at its 1080 lines) */
+#define DEFAULT_ANTI_ALIASING "\"msaa2x\""
+#define DEFAULT_SHADOW_RESOLUTION "256"
 #else
 #define DEFAULT_ANTI_ALIASING "\"off\""
 #define DEFAULT_SHADOW_RESOLUTION "256"
@@ -345,7 +349,13 @@ a phone, a handheld console's own 720 on the Switch, which has no "native" */
 	"also work. It never goes past what the console shows: 1280x720 in\n" \
 	"handheld, 1920x1080 docked. Changes at once."
 #else
+#ifdef HALO_PS4
+/* (the PS4 shows 1920x1080: the game draws there, not at its 480 lines
+scaled up) */
+#define DEFAULT_RESOLUTION_LIMIT "\"native\""
+#else
 #define DEFAULT_RESOLUTION_LIMIT "\"480\""
+#endif
 #define RESOLUTION_LIMIT_HELP \
 	"How many lines the game draws. The picture is scaled up to the display.\n" \
 	"\"480\" is the game's own. \"720\", \"900\", \"1080\" or any number between\n" \
@@ -433,9 +443,9 @@ static const struct config_setting config_settings[] =
 		_platform_desktop,
 		"\"native\" draws at the window's resolution. \"original\" draws at\n"
 		"640x480 and scales it up." },
-#if defined(HALO_ANDROID) || defined(HALO_SWITCH_CONSOLE)
+#if defined(HALO_ANDROID) || defined(HALO_SWITCH_CONSOLE) || defined(HALO_PS4)
 	{ "display.resolution_limit", _config_string, DEFAULT_RESOLUTION_LIMIT, "HALO_RESOLUTION_LIMIT", _environment_value,
-		_platform_android, RESOLUTION_LIMIT_HELP },
+		_platform_all | _platform_console_gl, RESOLUTION_LIMIT_HELP },
 #endif
 	{ "display.screen_width", _config_integer, "0", "HALO_SCREEN_WIDTH", _environment_value, _platform_android,
 		"The picture's width in columns. 0 matches the display. 640 is 4:3." },
