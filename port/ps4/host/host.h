@@ -36,6 +36,7 @@ settings the game sets in its own image (host_vk_ps4.c) */
 /* ---------- logging (HOST_DATA_ROOT/host.log) */
 
 void host_logf(int priority, const char *format, ...) __attribute__((format(printf, 2, 3)));
+void host_logf_v(int priority, const char *format, va_list arguments) __attribute__((format(printf, 2, 0)));
 #define HOST_LOG_INFO 4
 #define HOST_LOG_WARN 5
 #define HOST_LOG_ERROR 6
@@ -50,6 +51,10 @@ void host_fatal(const char *format, ...) __attribute__((format(printf, 1, 2), no
 
 /* port/ps4_crashlog.cpp: a startup milestone in boot-trace.log */
 void ps4_boot_trace(const char *stage);
+
+/* host_piglet_probe.c: a gated probe of Sony's Piglet (OpenGL ES) - only run with
+ * HOST_DATA_ROOT/piglet-probe present; it ends the app when done */
+void host_piglet_probe(void);
 
 /* ---------- guest memory (host_memory.c)
 

@@ -68,15 +68,21 @@ void host_log(int priority, const char *text)
 	log_write(priority, text ? text : "");
 }
 
-void host_logf(int priority, const char *format, ...)
+void host_logf_v(int priority, const char *format, va_list arguments)
 {
 	char message[1024];
+
+	vsnprintf(message, sizeof(message), format, arguments);
+	log_write(priority, message);
+}
+
+void host_logf(int priority, const char *format, ...)
+{
 	va_list arguments;
 
 	va_start(arguments, format);
-	vsnprintf(message, sizeof(message), format, arguments);
+	host_logf_v(priority, format, arguments);
 	va_end(arguments);
-	log_write(priority, message);
 }
 
 void host_fatal(const char *format, ...)
@@ -396,6 +402,14 @@ int main(int argc, char *argv[])
 	}
 	host_logf(HOST_LOG_INFO, "OpenCE for PS4 starting");
 	ps4_boot_trace("OpenCE " OPENCE_PS4_VERSION " starting");
+	/* One launch of Sony's OpenGL ES, when a file asks for it and nothing else:
+	 * the answer decides whether a Piglet backend is worth building. */
+	if (access(HOST_DATA_ROOT "/piglet-probe", F_OK) == 0)
+	{
+		host_logf(HOST_LOG_INFO, "piglet probe: requested by " HOST_DATA_ROOT "/piglet-probe");
+		host_piglet_probe();
+		host_exit(0);
+	}
 	host_environment_file();
 	if (host_memory_initialize() != 0)
 	{
