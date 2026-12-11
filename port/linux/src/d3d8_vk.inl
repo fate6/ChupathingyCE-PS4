@@ -127,11 +127,10 @@ static unsigned long data_room(void)
 	return left > sizeof(struct vk_command_data) ? (left - sizeof(struct vk_command_data)) & ~3UL : 0;
 }
 
-uint32_t vk_data_put(const void *bytes, unsigned long size)
+static uint32_t vk_data_put_id(uint32_t id, const void *bytes, unsigned long size)
 {
 	const unsigned char *at = bytes;
 	unsigned long done = 0;
-	uint32_t id = ++data_id;
 
 	do
 	{
@@ -158,6 +157,18 @@ uint32_t vk_data_put(const void *bytes, unsigned long size)
 		done += part;
 	} while (done < size);
 	return id;
+}
+
+uint32_t vk_data_put(const void *bytes, unsigned long size)
+{
+	return vk_data_put_id(++data_id, bytes, size);
+}
+
+/* the whole of a static buffer, for the host's mirror (d3d8_mirror.h): the
+same parts, with an id the host keeps for the run */
+static void vk_mirror_put(uint32_t id, const void *bytes, unsigned long size)
+{
+	vk_data_put_id(VK_DATA_MIRROR | id, bytes, size);
 }
 
 /* the pixels per unit of the bound targets: what the screen's targets are drawn at,
@@ -819,6 +830,30 @@ static struct vk_data_ref data_ref(uint32_t id)
 	return ref;
 }
 
+/* a vertex or index range as a draw names it: the static buffer's mirror,
+sent once, or this frame's stream */
+static struct vk_data_ref buffer_ref(const unsigned char *bytes, unsigned long size)
+{
+	unsigned long id, offset, whole_size;
+	const void *whole;
+	int needs_upload;
+
+	if (halo_mirror_range((unsigned long)bytes, size, &id, &offset, &needs_upload, &whole, &whole_size))
+	{
+		struct vk_data_ref ref;
+
+		if (needs_upload)
+		{
+			vk_mirror_put((uint32_t)id, whole, whole_size);
+			halo_mirror_uploaded(id);
+		}
+		ref.id = VK_DATA_MIRROR | (uint32_t)id;
+		ref.offset = (uint32_t)offset;
+		return ref;
+	}
+	return data_ref(vk_data_put(bytes, size));
+}
+
 static void pixel_parameters_make(struct vk_pixel_parameters *p, const float texture_scale[4][4])
 {
 	int stage;
@@ -1094,7 +1129,7 @@ static BOOL vertex_input_make(struct vk_command_draw *draw, unsigned long first,
 		}
 		else
 		{
-			draw->vertex_buffers[binding] = data_ref(vk_data_put(base, bytes));
+			draw->vertex_buffers[binding] = buffer_ref(base, bytes);
 			state->bindings[binding].stride = (uint32_t)stride;
 			for (index = 0; index < declaration->element_count; index++)
 			{
@@ -1533,7 +1568,7 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 		}
 		record.indexed = 1;
 		at = vk_cycles();
-		record.index_data = data_ref(vk_data_put(indices, index_count * sizeof(WORD)));
+		record.index_data = buffer_ref((const unsigned char *)indices, index_count * sizeof(WORD));
 		vk_index_cycles += vk_cycles() - at;
 		record.vertex_offset = index_data ? -(int32_t)minimum : 0;
 		record.count = (uint32_t)index_count;

@@ -54,6 +54,61 @@ static struct
 	unsigned count, capacity;
 } table;
 
+/* the static buffers' mirrors (vk_commands.h's VK_DATA_MIRROR): one host
+buffer for each id, kept for the run, written once when the guest sends its
+bytes */
+struct mirror_entry
+{
+	VkBuffer buffer;
+	VkDeviceMemory memory;
+	unsigned char *mapped;
+	VkDeviceSize size;
+	uint32_t received;
+};
+
+static struct
+{
+	struct mirror_entry *entries;
+	unsigned count, capacity;
+} mirrors;
+
+static struct mirror_entry *mirror_entry_make(uint32_t id, uint32_t size)
+{
+	struct mirror_entry *entry;
+
+	if (!id)
+		return NULL;
+	if (id > mirrors.count)
+	{
+		unsigned capacity = mirrors.capacity ? mirrors.capacity : 64;
+		struct mirror_entry *entries;
+
+		while (capacity < id)
+			capacity *= 2;
+		if (capacity > mirrors.capacity)
+		{
+			entries = realloc(mirrors.entries, sizeof(*entries) * capacity);
+			if (!entries)
+				return NULL;
+			memset(entries + mirrors.count, 0, sizeof(*entries) * (capacity - mirrors.count));
+			mirrors.entries = entries;
+			mirrors.capacity = capacity;
+		}
+		mirrors.count = id;
+	}
+	entry = &mirrors.entries[id - 1];
+	if (!entry->buffer)
+	{
+		if (!size)
+			return NULL;
+		if (!host_vk_buffer_make(size, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
+			VK_BUFFER_USAGE_TRANSFER_DST_BIT, &entry->buffer, &entry->memory, (void **)&entry->mapped))
+			return NULL;
+		entry->size = size;
+	}
+	return entry;
+}
+
 int host_vk_buffer_make(VkDeviceSize size, VkBufferUsageFlags usage, VkBuffer *buffer, VkDeviceMemory *memory, void **mapped)
 {
 	VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
@@ -210,6 +265,23 @@ int host_vk_data_command(const struct vk_command_data *command, uint32_t size)
 		return bad_record("the record is shorter than its part", command);
 	if ((uint64_t)command->part_offset + command->part_size > command->total_size)
 		return bad_record("the part is past the total", command);
+	if (command->id & VK_DATA_MIRROR)
+	{
+		struct mirror_entry *mirror = mirror_entry_make(command->id & ~VK_DATA_MIRROR, command->total_size);
+
+		if (!mirror)
+			return 1;
+		if (command->part_offset == 0)
+			mirror->received = 0;
+		if (command->part_offset != mirror->received)
+			return bad_record("a mirror part out of order", command);
+		if (mirror->mapped && command->part_size)
+			memcpy(mirror->mapped + command->part_offset, command->payload, command->part_size);
+		mirror->received += command->part_size;
+		B.counts.data_records++;
+		B.counts.data_bytes += command->part_size;
+		return 1;
+	}
 	ring = ring_ready();
 	if (!ring)
 		return 1;
@@ -263,6 +335,26 @@ int host_vk_data_find(uint32_t id, uint32_t offset, uint32_t size, VkBuffer *buf
 {
 	static int said;
 	const struct entry *entry = id >= 1 && id <= table.count ? &table.entries[id - 1] : NULL;
+
+	if (id & VK_DATA_MIRROR)
+	{
+		uint32_t mirror_id = id & ~VK_DATA_MIRROR;
+		const struct mirror_entry *mirror = mirror_id && mirror_id <= mirrors.count ?
+			&mirrors.entries[mirror_id - 1] : NULL;
+
+		if (!mirror || !mirror->buffer || (uint64_t)offset + size > mirror->size)
+		{
+			if (!said)
+				host_logf(HOST_LOG_ERROR, "vk: a draw names %u bytes at %u of mirror %u, which %s", (unsigned)size,
+					(unsigned)offset, (unsigned)mirror_id, !mirror ? "is not known" : !mirror->buffer ? "was not made" :
+					"is too short");
+			said = 1;
+			return 0;
+		}
+		*buffer = mirror->buffer;
+		*buffer_offset = offset;
+		return 1;
+	}
 
 	if (!entry || !entry->buffer || entry->received != entry->total || (uint64_t)offset + size > entry->total)
 	{

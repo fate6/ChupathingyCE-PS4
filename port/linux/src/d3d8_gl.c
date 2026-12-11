@@ -32,6 +32,7 @@ through functions only that stand-in has) */
 #include "plasma_occlusion.h"
 #include "xgpu.h"
 #include "xgpu_shader_keys.h"
+#include "d3d8_mirror.h"
 #include "mcc_environment_shader.h"
 #include "sdl_platform.h"
 #include "halo_ui_pointer.h"
