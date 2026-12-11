@@ -628,6 +628,7 @@ void *platform_contiguous_alloc(unsigned long size, unsigned long alignment,
 	pthread_mutex_lock(&arena_lock);
 	if (!arena_reserved)
 	{
+		platform_log("contiguous alloc: %lu bytes before the arena was reserved", size);
 		pthread_mutex_unlock(&arena_lock);
 		return NULL;
 	}
@@ -658,6 +659,8 @@ void *platform_contiguous_alloc(unsigned long size, unsigned long alignment,
 	}
 	if (first == CONTIGUOUS_PAGE_COUNT)
 	{
+		platform_log("contiguous alloc: %lu bytes found no run (%lu pages, wanted %lu, placed %08lx)", size,
+			(unsigned long)CONTIGUOUS_PAGE_COUNT, count, (unsigned long)physical_address);
 		pthread_mutex_unlock(&arena_lock);
 		return NULL;
 	}
@@ -688,6 +691,8 @@ void *platform_contiguous_alloc(unsigned long size, unsigned long alignment,
 	if (mmap(address, count * PAGE_SIZE_BYTES, protection_to_host(protect),
 		MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) != address)
 	{
+		platform_log("contiguous alloc: %lu bytes at %08lx: the commit mapping failed (%s)", size,
+			(unsigned long)address, strerror(errno));
 		pthread_mutex_unlock(&arena_lock);
 		return NULL;
 	}

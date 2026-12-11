@@ -476,7 +476,10 @@ long host_guest_mmap(uint64_t address, uint64_t size, int protection, int flags,
 	{
 		if (address + length > LOW_LIMIT)
 			return -GUEST_ENOMEM;
-		if (in_range(address, length, window_base, window_end))
+		/* (the range is the guest's, 4 KB at a time: a block may end exactly at the
+		window's end without leaving it, though rounding its length to a 16 KB host
+		page would cross into the image) */
+		if (in_range(address, size, window_base, window_end))
 		{
 			/* the window stays mapped and writable (16 KB host pages hold four
 			of the guest's): a fresh block is zeroed, a freed one left as it is */
