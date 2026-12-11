@@ -35,7 +35,11 @@ static void *allocate_resource_memory(unsigned long size)
 
 /* ---------- the mirror's cache of static ranges (d3d8_mirror.h) */
 
-#define MIRROR_RANGE_SLOTS 16384
+#define MIRROR_RANGE_SLOTS 131072
+/* a lookup gives up after this many slots (a full or badly collided table
+streams, rather than scanning it: the first level fills it after a couple of
+minutes) */
+#define MIRROR_RANGE_PROBES 32
 
 struct mirror_range
 {
@@ -58,7 +62,7 @@ int halo_mirror_range(unsigned long address, unsigned long size, unsigned long *
 
 	if (!size)
 		return 0;
-	for (index = 0; index < MIRROR_RANGE_SLOTS; index++)
+	for (index = 0; index < MIRROR_RANGE_PROBES; index++)
 	{
 		struct mirror_range *range = &mirror_ranges[(slot + index) & (MIRROR_RANGE_SLOTS - 1)];
 
@@ -97,7 +101,7 @@ void halo_mirror_uploaded(unsigned long address, unsigned long size, unsigned lo
 {
 	unsigned slot = mirror_range_slot(address, size), index;
 
-	for (index = 0; index < MIRROR_RANGE_SLOTS; index++)
+	for (index = 0; index < MIRROR_RANGE_PROBES; index++)
 	{
 		struct mirror_range *range = &mirror_ranges[(slot + index) & (MIRROR_RANGE_SLOTS - 1)];
 
