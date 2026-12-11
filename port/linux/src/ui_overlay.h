@@ -147,6 +147,8 @@ void ui_overlay_layer(int layer);
 /* a button's glyph, size high, at x (its left), y (its top); its width.
 color's alpha dims it (a prompt that does nothing now) */
 float ui_overlay_button(int button, float size, float x, float y, unsigned int color);
+/* the button's name ("A", "LB", ...), for builds whose overlay icons are not drawn yet */
+const char *ui_overlay_button_label(int button);
 float ui_overlay_button_width(int button, float size);
 /* the size of a screen's prompts' buttons ("A =SELECT"), the same on every
 full screen: Online Games', the lobby's and Profiles' bars, the Xbox's

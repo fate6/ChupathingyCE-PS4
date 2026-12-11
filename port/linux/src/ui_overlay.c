@@ -1677,6 +1677,19 @@ float ui_overlay_button(int button, float size, float x, float y, unsigned int c
 	return button_look(confirm_button(button), size, x, y, color, -1);
 }
 
+/* the button's name ("A", "LB", ...) for a build that cannot draw its picture
+(the Vulkan overlay is not drawn yet): the settings' prompts write it in place
+of the icon */
+const char *ui_overlay_button_label(int button)
+{
+	int style, flat;
+
+	if (button < 0 || button >= NUMBER_OF_UI_BUTTONS)
+		return "";
+	button_settings(&style, &flat);
+	return pill_label(style_scheme(style), button);
+}
+
 float ui_overlay_hud_button_width(int button, float size)
 {
 	return button_width_look(button, size, 1);

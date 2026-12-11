@@ -617,6 +617,9 @@ static void render_row(
 }
 
 /* a prompt as the Xbox's: the button, then "=WORD"; its width */
+#ifdef HALO_VULKAN
+extern int xgpu_vulkan;
+#endif
 static float prompt(
 	int glyph,
 	short button,
@@ -626,6 +629,15 @@ static float prompt(
 	float y = BAR_TOP + 10, width;
 	char text[48];
 
+#ifdef HALO_VULKAN
+	if (xgpu_vulkan)
+	{
+		snprintf(text, sizeof(text), "%s=%s", ui_overlay_button_label(glyph), word);
+		width = ui_overlay_text_glow(UI_FONT_MENU, 20.0f, x, y - 3, UI_ALIGN_LEFT, COLOR_LABEL, COLOR_LABEL_GLOW, text);
+		add_target(x - 2, y - 4, width + 4, 20, NONE, button);
+		return width + 26;
+	}
+#endif
 	width = ui_overlay_button(glyph, 13.0f, x, y + 1, 0xFFFFFFFF) + 3;
 	snprintf(text, sizeof(text), "=%s", word);
 	width += ui_overlay_text_glow(UI_FONT_MENU, 20.0f, x + width, y - 3, UI_ALIGN_LEFT, COLOR_LABEL, COLOR_LABEL_GLOW,

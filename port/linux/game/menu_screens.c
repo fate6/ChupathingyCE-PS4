@@ -1286,6 +1286,9 @@ static void render_help(
 
 /* a prompt as the pages of widgets had it: the button, then "=WORD"; its
 width */
+#ifdef HALO_VULKAN
+extern int xgpu_vulkan;
+#endif
 static float prompt(
 	int glyph,
 	short button,
@@ -1295,6 +1298,18 @@ static float prompt(
 	float width;
 	char text[48];
 
+#ifdef HALO_VULKAN
+	if (xgpu_vulkan)
+	{
+		/* (the overlay's button icons are not drawn with the Vulkan backend yet: the
+		button's name stands in for its picture) */
+		snprintf(text, sizeof(text), "%s=%s", ui_overlay_button_label(glyph), word);
+		width = ui_overlay_text_glow(UI_FONT_MENU, PROMPT_TEXT, x, PROMPT_Y - 1.0f, UI_ALIGN_LEFT, COLOR_LABEL,
+			COLOR_LABEL_GLOW, text);
+		add_target(x - 2.0f, PROMPT_Y - 4.0f, x + width + 2.0f, PROMPT_Y + 20.0f, NONE, button);
+		return width;
+	}
+#endif
 	width = ui_overlay_button(glyph, UI_PROMPT_BUTTON_SIZE * 0.9f, x, PROMPT_Y + 2.0f, 0xFFFFFFFF) + 2.0f;
 	snprintf(text, sizeof(text), "=%s", word);
 	width += ui_overlay_text_glow(UI_FONT_MENU, PROMPT_TEXT, x + width, PROMPT_Y - 1.0f, UI_ALIGN_LEFT, COLOR_LABEL,
