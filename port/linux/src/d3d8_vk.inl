@@ -634,17 +634,38 @@ static uint32_t shader_handle(uint32_t stage, uint64_t hash, const struct vertex
 them). FALSE if there is no program to draw with. The handles are 0 while a shader is queued or compiling (the draw is
 skipped). key is the pixel shader's, made already (pixel_key_make, then textures_make). */
 /* the handles of a pixel key and vertex program: the same material draws many
-times, and the handles never change once their shaders are made */
-#define SHADER_CACHE_ENTRIES 256
+times. The slot is a fast word hash of the key; the key itself is compared,
+so the canonical (byte-wise) shader-cache hash is only made on a miss. */
+#define SHADER_CACHE_ENTRIES 512
 
 struct shader_cache_entry
 {
-	uint64_t vertex_hash, pixel_hash;
+	uint64_t program_hash, quick;
+	unsigned long mask;
+	struct nv2a_pixel_shader_key key;
 	uint32_t vertex, pixel;
 	unsigned char valid;
 };
 
 static struct shader_cache_entry shader_cache[SHADER_CACHE_ENTRIES];
+
+static uint64_t vk_hash_fast(const void *data, unsigned long size)
+{
+	const unsigned char *bytes = data;
+	uint64_t hash = 1469598103934665603ull;
+	unsigned long index;
+
+	for (index = 0; index + 8 <= size; index += 8)
+	{
+		uint64_t word;
+
+		memcpy(&word, bytes + index, 8);
+		hash = (hash ^ word) * 1099511628211ull;
+	}
+	for (; index < size; index++)
+		hash = (hash ^ bytes[index]) * 1099511628211ull;
+	return hash;
+}
 
 static BOOL draw_shaders(BOOL immediate, const struct nv2a_pixel_shader_key *key, unsigned long *mask_out, uint32_t *vertex,
 	uint32_t *pixel)
@@ -653,7 +674,7 @@ static BOOL draw_shaders(BOOL immediate, const struct nv2a_pixel_shader_key *key
 	struct shader_cache_entry *entry;
 	unsigned long mask;
 	uint32_t generator = VK_SHADER_GENERATOR_VERSION;
-	uint64_t vertex_hash, pixel_hash;
+	uint64_t quick, vertex_hash, pixel_hash;
 	unsigned slot;
 	unsigned long long at;
 
@@ -673,6 +694,20 @@ static BOOL draw_shaders(BOOL immediate, const struct nv2a_pixel_shader_key *key
 		program->vk_program_hash = vk_hash_mix(program->vk_program_hash, program->instructions, count * 4 * sizeof(DWORD));
 	}
 	at = vk_cycles();
+	quick = vk_hash_fast(key, sizeof(*key));
+	vk_hash_cycles += vk_cycles() - at;
+	slot = (unsigned)((program->vk_program_hash ^ quick ^ (uint64_t)mask) & (SHADER_CACHE_ENTRIES - 1));
+	entry = &shader_cache[slot];
+	vk_shader_lookups++;
+	if (entry->valid && entry->program_hash == program->vk_program_hash && entry->mask == mask &&
+		entry->quick == quick && !memcmp(&entry->key, key, sizeof(*key)))
+	{
+		vk_shader_hits++;
+		*vertex = entry->vertex;
+		*pixel = entry->pixel;
+		return TRUE;
+	}
+	at = vk_cycles();
 	{
 		uint32_t mask32 = (uint32_t)mask;
 
@@ -682,25 +717,15 @@ static BOOL draw_shaders(BOOL immediate, const struct nv2a_pixel_shader_key *key
 		pixel_hash = vk_hash_mix(vk_hash_init(), &generator, sizeof(generator));
 		pixel_hash = vk_hash_mix(pixel_hash, key, sizeof(*key));
 	}
-	vk_hash_cycles += vk_cycles() - at;
-	slot = (unsigned)((vertex_hash ^ pixel_hash) & (SHADER_CACHE_ENTRIES - 1));
-	entry = &shader_cache[slot];
-	vk_shader_lookups++;
-	if (entry->valid && entry->vertex_hash == vertex_hash && entry->pixel_hash == pixel_hash)
-	{
-		vk_shader_hits++;
-		*vertex = entry->vertex;
-		*pixel = entry->pixel;
-		return TRUE;
-	}
-	at = vk_cycles();
 	*vertex = shader_handle(VK_SHADER_STAGE_VERTEX, vertex_hash, program, mask, NULL);
 	*pixel = shader_handle(VK_SHADER_STAGE_PIXEL, pixel_hash, NULL, 0, key);
 	vk_lookup_cycles += vk_cycles() - at;
 	if (*vertex && *pixel)
 	{
-		entry->vertex_hash = vertex_hash;
-		entry->pixel_hash = pixel_hash;
+		entry->program_hash = program->vk_program_hash;
+		entry->mask = mask;
+		entry->quick = quick;
+		entry->key = *key;
 		entry->vertex = *vertex;
 		entry->pixel = *pixel;
 		entry->valid = 1;
@@ -1429,7 +1454,7 @@ struct texture_cache_entry
 	unsigned char valid;
 };
 
-#define TEXTURE_CACHE_ENTRIES 256
+#define TEXTURE_CACHE_ENTRIES 1024
 static struct texture_cache_entry texture_cache[TEXTURE_CACHE_ENTRIES];
 static unsigned long texture_cache_hits, texture_cache_lookups;
 

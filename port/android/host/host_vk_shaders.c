@@ -731,16 +731,34 @@ static void pipeline_unqueue(struct pipeline *pipeline);
 
 /* the pipeline for a draw's handles and state: the guest draws the same
 material many times, and the hash lookup and the mutex need not run again */
-#define PIPELINE_CACHE_ENTRIES 128
+#define PIPELINE_CACHE_ENTRIES 512
 
 struct pipeline_cache_entry
 {
 	uint32_t vertex, pixel;
-	uint64_t state_hash;
+	uint64_t quick;
 	struct vk_pipeline_state state;
 	VkPipeline pipeline;
 	unsigned char valid;
 };
+
+static uint64_t pipeline_quick_hash(const struct vk_pipeline_state *state)
+{
+	const unsigned char *bytes = (const unsigned char *)state;
+	uint64_t hash = 1469598103934665603ull;
+	unsigned long index;
+
+	for (index = 0; index + 8 <= sizeof(*state); index += 8)
+	{
+		uint64_t word;
+
+		memcpy(&word, bytes + index, 8);
+		hash = (hash ^ word) * 1099511628211ull;
+	}
+	for (; index < sizeof(*state); index++)
+		hash = (hash ^ bytes[index]) * 1099511628211ull;
+	return hash;
+}
 
 static struct pipeline_cache_entry pipeline_cache[PIPELINE_CACHE_ENTRIES];
 
@@ -750,7 +768,7 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 	struct pipeline_cache_entry *cache_entry;
 	struct shader *vertex, *pixel;
 	struct pipeline *pipeline;
-	uint64_t state_hash;
+	uint64_t state_hash, quick;
 	VkPipeline ready = VK_NULL_HANDLE;
 
 	if (!S.started)
@@ -761,16 +779,17 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 		B.counts.draws_skipped_shader++;
 		return VK_NULL_HANDLE;
 	}
-	state_hash = state_hash_of(state);
-	cache_slot = (unsigned)((state_hash ^ (uint64_t)vertex_handle * 31 ^ (uint64_t)pixel_handle * 17) &
+	quick = pipeline_quick_hash(state);
+	cache_slot = (unsigned)((quick ^ (uint64_t)vertex_handle * 31 ^ (uint64_t)pixel_handle * 17) &
 		(PIPELINE_CACHE_ENTRIES - 1));
 	cache_entry = &pipeline_cache[cache_slot];
 	if (cache_entry->valid && cache_entry->vertex == vertex_handle && cache_entry->pixel == pixel_handle &&
-		cache_entry->state_hash == state_hash && !memcmp(&cache_entry->state, state, sizeof(*state)))
+		cache_entry->quick == quick && !memcmp(&cache_entry->state, state, sizeof(*state)))
 	{
 		B.counts.draws_ready++;
 		return cache_entry->pipeline;
 	}
+	state_hash = state_hash_of(state);
 	pthread_mutex_lock(&S.lock);
 	vertex = S.handles[vertex_handle - 1];
 	pixel = S.handles[pixel_handle - 1];
@@ -845,7 +864,7 @@ VkPipeline host_vk_pipeline_find(uint32_t vertex_handle, uint32_t pixel_handle, 
 		ready = pipeline->pipeline;
 		cache_entry->vertex = vertex_handle;
 		cache_entry->pixel = pixel_handle;
-		cache_entry->state_hash = state_hash;
+		cache_entry->quick = quick;
 		cache_entry->state = *state;
 		cache_entry->pipeline = ready;
 		cache_entry->valid = 1;
