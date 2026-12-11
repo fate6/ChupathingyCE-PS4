@@ -33,6 +33,10 @@ int32_t ps4_usleep(uint32_t microseconds) __asm__("sceKernelUsleep");
 int32_t sceSystemServiceGetAppIdOfBigApp(void) __asm__("sceSystemServiceGetAppIdOfBigApp");
 int32_t sceSystemServiceKillApp(uint32_t appid, int32_t opt, int32_t method, int32_t reason)
 	__asm__("sceSystemServiceKillApp");
+/* libSceSystemService: dismisses the package's launch picture (pic1.png), which the system otherwise keeps
+ * over the app until it says it has a picture of its own (the Vulkan WSI does it at its first flip; the GL
+ * fallback does not, so it is done here, for both) */
+int32_t sceSystemServiceHideSplashScreen(void) __asm__("sceSystemServiceHideSplashScreen");
 
 /* ---------- logging and termination */
 
@@ -402,6 +406,11 @@ int main(int argc, char *argv[])
 	}
 	host_logf(HOST_LOG_INFO, "OpenCE for PS4 starting");
 	ps4_boot_trace("OpenCE " OPENCE_PS4_VERSION " starting");
+	{
+		int32_t hidden = sceSystemServiceHideSplashScreen();
+
+		host_logf(hidden == 0 ? HOST_LOG_INFO : HOST_LOG_WARN, "launch splash hidden (%d)", hidden);
+	}
 	/* One launch of Sony's OpenGL ES, when a file asks for it and nothing else:
 	 * the answer decides whether a Piglet backend is worth building. */
 	if (access(HOST_DATA_ROOT "/piglet-probe", F_OK) == 0)
