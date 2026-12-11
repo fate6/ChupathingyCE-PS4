@@ -224,6 +224,7 @@ change nothing.
 | `display.scoreboard_background` | desktop, Android, original Xbox | `true` | the default | `false` | the default | No panel behind the scoreboard's text, as on the Xbox. |
 | `display.full_model_detail` | desktop, Android | `false` | the default | the default | `true` | Models at the game's own distance detail, as on the Xbox. |
 | `display.far_clip_distance` | desktop, Android | `1024.0` | the default | `1024` | `10000` | The world drawn as far as the Xbox drew it. |
+| `display.shadow_filtering` | desktop, Android | `true` | the default | the default | the default | Shadows blurred, as on the Xbox. |
 | `display.high_res_hud` | desktop, Android | `true` | the default | `false` | the default | The HUD drawn from the maps' own pictures. |
 | `display.high_res_text` | desktop, Android | `true` | the default | `false` | the default | The menus' and the HUD's text in the maps' own bitmap fonts. |
 | `display.hud_safe_zone` | desktop, Android, original Xbox | `auto` | the default | `xbox` | `xbox` | The HUD 48 and 36 in from the screen's edges in split screen too. |

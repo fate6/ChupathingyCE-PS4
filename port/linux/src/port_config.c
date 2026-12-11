@@ -6115,6 +6115,9 @@ static const struct
 	defaults) */
 	{ "display.full_model_detail", "full_model_detail", { NULL, "false", "true" } },
 	{ "display.far_clip_distance", "far_clip", { NULL, "1024", "10000" } },
+	/* (the blur the Xbox drew with, which Legendary keeps: named so that
+	choosing a preset resets a player's own OFF) */
+	{ "display.shadow_filtering", "soft_shadows", { NULL, NULL, "true" } },
 #if !defined(HALO_CONSOLE_NO_HIRES) && !defined(HALO_XBOX360_CONSOLE)
 	{ "display.high_res_hud", "high_res_hud", { NULL, "false", "true" } },
 #endif
@@ -8408,10 +8411,11 @@ static void config_preset_expected(int preset, long index, char *text, size_t si
 }
 
 /* the settings a preset sets on this build: those that some preset gives
-a value other than their default (with config_lock held); how many */
+a value other than their default, and those a look names (with config_lock
+held); how many */
 static size_t config_preset_settings(long *settings)
 {
-	size_t count = 0, knob, other;
+	size_t count = 0, knob, look_knob, other;
 	long candidates[MAXIMUM_PRESET_SETTINGS];
 	size_t candidate_count = 0;
 
@@ -8435,6 +8439,17 @@ static size_t config_preset_settings(long *settings)
 		if (other < count)
 			continue;
 		config_default_as_text(index, fallback, sizeof(fallback));
+		/* (a look that names the setting owns it even where its value is the
+		build's default: choosing a preset resets a player's own value) */
+		for (look_knob = 0; look_knob < NUMBER_OF_LOOK_KNOBS && !sets; look_knob++)
+		{
+			int look;
+
+			if (config_look_setting(look_knob) != index)
+				continue;
+			for (look = 0; look < NUMBER_OF_LOOKS && !sets; look++)
+				sets = config_look_knobs[look_knob].look[look] != NULL;
+		}
 		for (preset = 0; preset < NUMBER_OF_PRESETS && !sets; preset++)
 		{
 			config_preset_expected(preset, index, value, sizeof(value));

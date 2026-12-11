@@ -51,6 +51,7 @@ SHOWS = {
     "display.performance_mode": "Everything drawn: no performance mode at the start.",
     "display.full_model_detail": "Models at the game's own distance detail, as on the Xbox.",
     "display.far_clip_distance": "The world drawn as far as the Xbox drew it.",
+    "display.shadow_filtering": "Shadows blurred, as on the Xbox.",
 }
 
 # The builds a setting is on when its platform flags don't say it (a
