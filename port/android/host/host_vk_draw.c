@@ -23,6 +23,20 @@ cube), so the view's type always matches the shader's sampler.
 
 #define B host_vkb
 
+/* (diagnostic: the draws' parts, cycles; rdtsc on x86, nothing elsewhere) */
+#if defined(__GNUC__) && (defined(__i386__) || defined(__x86_64__))
+static inline uint64_t draw_cycles(void)
+{
+	uint32_t lo, hi;
+
+	__asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi));
+	return ((uint64_t)hi << 32) | lo;
+}
+#else
+static inline uint64_t draw_cycles(void) { return 0; }
+#endif
+static uint64_t section_pipeline, section_data, section_textures, section_descriptors, section_record;
+
 /* ---------- barriers */
 
 /* a full barrier (all commands to all commands, memory read and write) from one layout to another, outside a rendering */
@@ -514,6 +528,7 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	VkImageView views[VK_DRAW_TEXTURE_STAGES];
 	int textured[VK_DRAW_TEXTURE_STAGES];
 	VkWriteDescriptorSet writes[7];
+	uint64_t at;
 	VkViewport viewport;
 	VkRect2D scissor;
 	int64_t x0, y0, x1, y1;
@@ -527,10 +542,12 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		return;
 	}
 	{
+		uint64_t at = draw_cycles();
 		struct vk_pipeline_state state = draw->state;
 
 		state.samples = B.color ? B.color->samples : (B.depth ? B.depth->samples : 1);
 		pipeline = host_vk_pipeline_find(draw->vertex_shader, draw->pixel_shader, &state);
+		section_pipeline += draw_cycles() - at;
 	}
 	if (!pipeline)
 		return;
@@ -550,6 +567,7 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		B.counts.draws_skipped_other++;
 		return;
 	}
+	at = draw_cycles();
 	if (!host_vk_data_find(draw->vertex_constants.id, draw->vertex_constants.offset, sizeof(struct vk_vertex_constants),
 			&uniform_buffers[0], &uniform_offsets[0]) ||
 		!host_vk_data_find(draw->vertex_parameters.id, draw->vertex_parameters.offset, sizeof(struct vk_vertex_parameters),
@@ -575,7 +593,9 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		B.counts.draws_skipped_data++;
 		return;
 	}
+	section_data += draw_cycles() - at;
 	/* the textures written since are made readable first: outside a rendering */
+	at = draw_cycles();
 	host_vk_textures_flush();
 	if (!dummies_ensure())
 	{
@@ -653,6 +673,8 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		if (texture->kind != VK_TEXTURE_NONE && !textured[index])
 			B.counts.draws_texture_missing++;
 	}
+	section_textures += draw_cycles() - at;
+	at = draw_cycles();
 	if (!host_vk_rendering_begin())
 	{
 		B.counts.draws_skipped_target++;
@@ -661,6 +683,8 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	command = host_vk_frame_command();
 	/* a visibility test being made counts this draw's samples */
 	host_vk_visibility_draw(command);
+	section_record += draw_cycles() - at;
+	at = draw_cycles();
 	set = set_allocate(frame);
 	if (!set)
 	{
@@ -704,7 +728,9 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		}
 	}
 	vkUpdateDescriptorSets(B.device, 7, writes, 0, NULL);
+	section_descriptors += draw_cycles() - at;
 
+	at = draw_cycles();
 	vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 	vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, B.draw_layout, 0, 1, &set, 0, NULL);
 
@@ -765,4 +791,20 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		vkCmdDraw(command, draw->count, 1, 0, 0);
 	}
 	B.counts.draws_made++;
+	section_record += draw_cycles() - at;
+}
+
+/* the draws' sections, as log_statistics's line: their shares of the draw work since the last call, then reset */
+void host_vk_draw_section_statistics(char *text, size_t size)
+{
+	uint64_t total = section_pipeline + section_data + section_textures + section_descriptors + section_record;
+
+	if (total)
+		snprintf(text, size, "pipeline %.0f%%, data %.0f%%, textures %.0f%%, descriptors %.0f%%, record %.0f%%",
+			100.0 * (double)section_pipeline / (double)total, 100.0 * (double)section_data / (double)total,
+			100.0 * (double)section_textures / (double)total, 100.0 * (double)section_descriptors / (double)total,
+			100.0 * (double)section_record / (double)total);
+	else
+		text[0] = 0;
+	section_pipeline = section_data = section_textures = section_descriptors = section_record = 0;
 }

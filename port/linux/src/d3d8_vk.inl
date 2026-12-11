@@ -81,6 +81,9 @@ static inline unsigned long long vk_cycles(void) { return 0; }
 #endif
 static unsigned long long vk_encode_cycles, vk_handover_cycles, vk_frame_cycles, vk_frame_cycles_at;
 static unsigned long vk_encode_draws, vk_timing_frames;
+/* the encoder's parts, cycles: textures, shaders, raster state, indices, vertices, uniforms */
+static unsigned long long vk_texture_cycles, vk_shader_cycles, vk_state_cycles;
+static unsigned long long vk_index_cycles, vk_vertex_cycles, vk_uniform_cycles;
 
 static void stream_flush(void)
 {
@@ -1430,9 +1433,10 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 	float texture_scale[4][4];
 	unsigned long mask, minimum = 0, maximum = 0, first, vertices, index_count = 0;
 	uint32_t vertex, pixel;
-	BOOL has_depth = FALSE;
+	BOOL has_depth = FALSE, shaders_ok;
 	WORD *made = NULL;
 	const WORD *indices = NULL;
+	unsigned long long at;
 	int stage;
 
 	if (!vk.ready)
@@ -1448,9 +1452,14 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 		return;
 	}
 	memset(&record, 0, sizeof(record));
+	at = vk_cycles();
 	pixel_key_make(&key);
 	textures_make(&record, &key, texture_scale);
-	if (!draw_shaders(immediate, &key, &mask, &vertex, &pixel))
+	vk_texture_cycles += vk_cycles() - at;
+	at = vk_cycles();
+	shaders_ok = draw_shaders(immediate, &key, &mask, &vertex, &pixel);
+	vk_shader_cycles += vk_cycles() - at;
+	if (!shaders_ok)
 	{
 		vk_stats.skipped_no_program++;
 		return;
@@ -1462,10 +1471,13 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 	}
 	record.vertex_shader = vertex;
 	record.pixel_shader = pixel;
+	at = vk_cycles();
 	raster_state_make(&record, targets_told.color.kind != VK_SURFACE_NONE, has_depth);
 	record.state.topology = topology_of(type);
+	vk_state_cycles += vk_cycles() - at;
 
 	/* the indices: the game's (an indexed draw), or made (a quad list, a line loop) */
+	at = vk_cycles();
 	if (index_data)
 	{
 		vk_index_extent(index_data, count, &minimum, &maximum);
@@ -1489,6 +1501,8 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 		made = loop_indices(index_data, count, &index_count);
 		indices = made;
 	}
+	vk_index_cycles += vk_cycles() - at;
+	at = vk_cycles();
 	if (immediate)
 	{
 		record.vertex_buffers[0] = data_ref(vk_data_put(device.immediate_vertices,
@@ -1504,10 +1518,12 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 	}
 	else if (!vertex_input_make(&record, first, vertices))
 	{
+		vk_vertex_cycles += vk_cycles() - at;
 		vk_stats.skipped_other++;
 		free(made);
 		return;
 	}
+	vk_vertex_cycles += vk_cycles() - at;
 	if (indices)
 	{
 		if (!index_count)
@@ -1516,7 +1532,9 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 			return;
 		}
 		record.indexed = 1;
+		at = vk_cycles();
 		record.index_data = data_ref(vk_data_put(indices, index_count * sizeof(WORD)));
+		vk_index_cycles += vk_cycles() - at;
 		record.vertex_offset = index_data ? -(int32_t)minimum : 0;
 		record.count = (uint32_t)index_count;
 	}
@@ -1525,7 +1543,9 @@ static void draw_make_inner(D3DPRIMITIVETYPE type, unsigned long count, BOOL imm
 		record.count = (uint32_t)count;
 	}
 	free(made);
+	at = vk_cycles();
 	uniforms_make(&record, texture_scale);
+	vk_uniform_cycles += vk_cycles() - at;
 	{
 		struct vk_command_draw *command = stream_command(VK_COMMAND_DRAW, sizeof(*command));
 
@@ -1704,10 +1724,28 @@ static void vk_present(void)
 			platform_log("vk timing: encode %.1f%%, hand-over %.1f%%, other %.1f%% of the frame (%lu draws)",
 				100.0 * encode / frame, 100.0 * handover / frame,
 				100.0 - 100.0 * (encode + handover) / frame, vk_encode_draws);
+			if (encode > 0.0)
+			{
+				double textures = (double)vk_texture_cycles;
+				double shaders = (double)vk_shader_cycles;
+				double state = (double)vk_state_cycles;
+				double indices = (double)vk_index_cycles;
+				double vertices = (double)vk_vertex_cycles;
+				double uniforms = (double)vk_uniform_cycles;
+				double write = encode - (textures + shaders + state + indices + vertices + uniforms);
+
+				platform_log("vk encode: textures %.1f%%, shaders %.1f%%, state %.1f%%, indices %.1f%%, "
+					"vertices %.1f%%, uniforms %.1f%%, write %.1f%% (of encode)",
+					100.0 * textures / encode, 100.0 * shaders / encode, 100.0 * state / encode,
+					100.0 * indices / encode, 100.0 * vertices / encode, 100.0 * uniforms / encode,
+					100.0 * write / encode);
+			}
 		}
 		vk_timing_frames = 0;
 		vk_encode_cycles = vk_handover_cycles = vk_frame_cycles = 0;
 		vk_encode_draws = 0;
+		vk_texture_cycles = vk_shader_cycles = vk_state_cycles = 0;
+		vk_index_cycles = vk_vertex_cycles = vk_uniform_cycles = 0;
 	}
 	/* the start got as far as drawing: the driver's start note goes (vk_initialize) */
 	if (vk.frame == 30)

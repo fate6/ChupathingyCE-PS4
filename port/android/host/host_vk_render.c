@@ -1189,6 +1189,13 @@ static void log_statistics(void)
 			"%u draws a frame", frame, frame - submit, submit, present, submit - present,
 			c->draws_made / (c->frames ? c->frames : 1));
 	}
+	{
+		char sections[200];
+
+		host_vk_draw_section_statistics(sections, sizeof(sections));
+		if (sections[0])
+			host_logf(HOST_LOG_INFO, "vk: draw sections: %s", sections);
+	}
 	c->draws_ready = c->draws_skipped_shader = c->draws_skipped_pipeline = 0;
 	c->draws_made = c->draws_skipped_target = c->draws_skipped_data = c->draws_skipped_other = c->draws_texture_missing = 0;
 	c->textures_skipped = c->texture_bytes = 0;
