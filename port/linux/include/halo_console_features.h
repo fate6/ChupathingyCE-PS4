@@ -592,6 +592,13 @@ compile lines: source/cseries/xbox_address.h).
 #ifndef __HALO_CONSOLE_FEATURES_H
 #define __HALO_CONSOLE_FEATURES_H
 
+#ifdef HALO_PS4
+/* (the Chupathingy menus without the desktop's extras: the settings rows marked
+for the consoles, and the prompts' buttons from ui.map's own pictures where no
+overlay draws them; "console" is a name menu_files.c knows) */
+#define HALO_CONSOLE_MENU_PLATFORM "console"
+#endif
+
 #ifdef HALO_SWITCH_CONSOLE
 #define HALO_CONSOLE_PARTICLE_TICKS 1
 #define HALO_CONSOLE_GPU_RESOURCE_HOOKS 1
