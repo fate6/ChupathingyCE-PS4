@@ -1472,7 +1472,7 @@ void host_vk_services_start(void)
 #endif
 	memset(bindings, 0, sizeof(bindings));
 	bindings[0].binding = VK_BINDING_VERTEX_CONSTANTS;
-	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
 	bindings[0].descriptorCount = 1;
 	bindings[0].stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
 	bindings[1] = bindings[0];

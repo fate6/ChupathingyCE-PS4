@@ -37,6 +37,39 @@ static inline uint64_t draw_cycles(void) { return 0; }
 #endif
 static uint64_t section_pipeline, section_data, section_textures, section_descriptors, section_record;
 
+/* The descriptor set of a draw's four texture views/samplers and its three
+uniform buffers. The uniforms are dynamic: the per-draw data is a dynamic
+offset, so a material's set is made and written once a frame and bound again
+with the draw's offsets, instead of allocated and rewritten every draw. */
+#define DRAW_SET_CACHE_ENTRIES 512
+
+struct draw_set_entry
+{
+	VkImageView views[VK_DRAW_TEXTURE_STAGES];
+	VkSampler samplers[VK_DRAW_TEXTURE_STAGES];
+	VkBuffer buffers[3];
+	VkDescriptorSet set;
+	unsigned char valid;
+};
+
+static struct draw_set_entry draw_set_cache[DRAW_SET_CACHE_ENTRIES];
+
+static unsigned draw_set_cache_slot(const VkImageView views[VK_DRAW_TEXTURE_STAGES],
+	const VkSampler samplers[VK_DRAW_TEXTURE_STAGES], const VkBuffer buffers[3])
+{
+	uint64_t hash = 1469598103934665603ull;
+	unsigned index;
+
+	for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
+	{
+		hash = (hash ^ (uint64_t)(uintptr_t)views[index]) * 1099511628211ull;
+		hash = (hash ^ (uint64_t)(uintptr_t)samplers[index]) * 1099511628211ull;
+	}
+	for (index = 0; index < 3; index++)
+		hash = (hash ^ (uint64_t)(uintptr_t)buffers[index]) * 1099511628211ull;
+	return (unsigned)(hash & (DRAW_SET_CACHE_ENTRIES - 1));
+}
+
 /* the state bound last in the frame's command buffer: repeated values are not set again */
 static VkPipeline last_pipeline;
 static VkViewport last_viewport;
@@ -240,6 +273,7 @@ void host_vk_draw_frame_reset(struct host_vk_frame *frame)
 	unsigned index;
 
 	draw_state_valid = 0;
+	memset(draw_set_cache, 0, sizeof(draw_set_cache));
 
 	for (index = 0; index < frame->pool_count; index++)
 		HOST_VK_CHECK(vkResetDescriptorPool(B.device, frame->pools[index], 0));
@@ -544,6 +578,7 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	VkImageView views[VK_DRAW_TEXTURE_STAGES];
 	int textured[VK_DRAW_TEXTURE_STAGES];
 	VkWriteDescriptorSet writes[7];
+	VkSampler samplers[VK_DRAW_TEXTURE_STAGES];
 	uint64_t at;
 	VkViewport viewport;
 	VkRect2D scissor;
@@ -701,49 +736,84 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	host_vk_visibility_draw(command);
 	section_record += draw_cycles() - at;
 	at = draw_cycles();
-	set = set_allocate(frame);
-	if (!set)
 	{
-		B.counts.draws_skipped_other++;
-		return;
-	}
+		struct draw_set_entry *entry;
+		unsigned slot;
+		int same = 0;
 
-	memset(writes, 0, sizeof(writes));
-	for (index = 0; index < 3; index++)
-	{
-		buffer_infos[index].buffer = uniform_buffers[index];
-		buffer_infos[index].offset = uniform_offsets[index];
-		buffer_infos[index].range = index == 0 ? sizeof(struct vk_vertex_constants) :
-			index == 1 ? sizeof(struct vk_vertex_parameters) : sizeof(struct vk_pixel_parameters);
-		writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		writes[index].dstSet = set;
-		writes[index].dstBinding = VK_BINDING_VERTEX_CONSTANTS + index;
-		writes[index].descriptorCount = 1;
-		writes[index].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		writes[index].pBufferInfo = &buffer_infos[index];
-	}
-	for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
-	{
-		const struct vk_draw_texture *texture = &draw->textures[index];
-		struct vk_sampler_state none;
-
-		memset(&none, 0, sizeof(none));
-		image_infos[index].sampler = sampler_get(textured[index] ? &texture->sampler : &none);
-		image_infos[index].imageView = views[index];
-		image_infos[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-		writes[3 + index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-		writes[3 + index].dstSet = set;
-		writes[3 + index].dstBinding = VK_BINDING_TEXTURE0 + index;
-		writes[3 + index].descriptorCount = 1;
-		writes[3 + index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		writes[3 + index].pImageInfo = &image_infos[index];
-		if (!image_infos[index].sampler)
+		for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
 		{
-			B.counts.draws_skipped_other++;
-			return;
+			const struct vk_draw_texture *texture = &draw->textures[index];
+			struct vk_sampler_state none;
+
+			memset(&none, 0, sizeof(none));
+			samplers[index] = sampler_get(textured[index] ? &texture->sampler : &none);
+			if (!samplers[index])
+			{
+				B.counts.draws_skipped_other++;
+				return;
+			}
+		}
+		slot = draw_set_cache_slot(views, samplers, uniform_buffers);
+		entry = &draw_set_cache[slot];
+		if (entry->valid)
+		{
+			same = 1;
+			for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
+				if (entry->views[index] != views[index] || entry->samplers[index] != samplers[index])
+					same = 0;
+			for (index = 0; index < 3; index++)
+				if (entry->buffers[index] != uniform_buffers[index])
+					same = 0;
+		}
+		if (same)
+			set = entry->set;
+		else
+		{
+			set = set_allocate(frame);
+			if (!set)
+			{
+				B.counts.draws_skipped_other++;
+				return;
+			}
+			memset(writes, 0, sizeof(writes));
+			for (index = 0; index < 3; index++)
+			{
+				buffer_infos[index].buffer = uniform_buffers[index];
+				buffer_infos[index].offset = 0;
+				buffer_infos[index].range = index == 0 ? sizeof(struct vk_vertex_constants) :
+					index == 1 ? sizeof(struct vk_vertex_parameters) : sizeof(struct vk_pixel_parameters);
+				writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writes[index].dstSet = set;
+				writes[index].dstBinding = VK_BINDING_VERTEX_CONSTANTS + index;
+				writes[index].descriptorCount = 1;
+				writes[index].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+				writes[index].pBufferInfo = &buffer_infos[index];
+			}
+			for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
+			{
+				image_infos[index].sampler = samplers[index];
+				image_infos[index].imageView = views[index];
+				image_infos[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				writes[3 + index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+				writes[3 + index].dstSet = set;
+				writes[3 + index].dstBinding = VK_BINDING_TEXTURE0 + index;
+				writes[3 + index].descriptorCount = 1;
+				writes[3 + index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+				writes[3 + index].pImageInfo = &image_infos[index];
+			}
+			vkUpdateDescriptorSets(B.device, 7, writes, 0, NULL);
+			for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
+			{
+				entry->views[index] = views[index];
+				entry->samplers[index] = samplers[index];
+			}
+			for (index = 0; index < 3; index++)
+				entry->buffers[index] = uniform_buffers[index];
+			entry->set = set;
+			entry->valid = 1;
 		}
 	}
-	vkUpdateDescriptorSets(B.device, 7, writes, 0, NULL);
 	section_descriptors += draw_cycles() - at;
 
 	at = draw_cycles();
@@ -752,7 +822,15 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 		last_pipeline = pipeline;
 	}
-	vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, B.draw_layout, 0, 1, &set, 0, NULL);
+	{
+		uint32_t dynamic_offsets[3];
+
+		dynamic_offsets[0] = (uint32_t)uniform_offsets[0];
+		dynamic_offsets[1] = (uint32_t)uniform_offsets[1];
+		dynamic_offsets[2] = (uint32_t)uniform_offsets[2];
+		vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, B.draw_layout, 0, 1, &set, 3,
+			dynamic_offsets);
+	}
 
 	/* the viewport in the target's pixels with a negative height (y from the bottom of its rectangle, the height negated:
 	Vulkan 1.1's rule): the one place the picture is turned, since the shaders make Direct3D's clip space. Set with the
