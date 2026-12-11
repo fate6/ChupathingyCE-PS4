@@ -260,6 +260,8 @@ int host_memory_initialize(void)
 		host_logf(HOST_LOG_INFO, "guest pool %08llx-%08llx (%llu MB)", (unsigned long long)base,
 			(unsigned long long)end, (unsigned long long)((end - base) >> 20));
 	}
+	host_logf(HOST_LOG_INFO, "direct memory: %llu MB total, %llu MB free",
+		(unsigned long long)(ps4_direct_memory_size() >> 20), (unsigned long long)(host_direct_memory_free() >> 20));
 	host_logf(HOST_LOG_INFO, "Xbox window %08x-%08x, image range %08x-%08x; direct memory free %llu MB",
 		HALO_GUEST_WINDOW_BASE, HALO_GUEST_WINDOW_BASE + HALO_GUEST_WINDOW_SIZE, HALO_GUEST_IMAGE_BASE,
 		HALO_GUEST_IMAGE_BASE + HALO_GUEST_IMAGE_RESERVE, (unsigned long long)(host_direct_memory_free() >> 20));
