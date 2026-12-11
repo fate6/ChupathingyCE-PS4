@@ -17,6 +17,10 @@ which the PS4's x32 guest shares with Android's.
 
 #include "halo_android_abi.h"
 
+/* the Vulkan renderer's host backend (port/android/host/host_vk*.c), and the
+settings the game sets in its own image (host_vk_ps4.c) */
+#include "host_vk_api.h"
+
 /* the package's version (set by the build) */
 #ifndef OPENCE_PS4_VERSION
 #define OPENCE_PS4_VERSION "00.00"

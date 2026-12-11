@@ -19,7 +19,9 @@ still submitted (its fence and number move on) and nothing goes to the screen.
 #include "host.h"
 #include "host_vk.h"
 
+#if !defined(__ORBIS__)
 #include <SDL3/SDL.h>
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +42,35 @@ static uint64_t now_ns(void)
 	return (uint64_t)time.tv_sec * 1000000000ull + (uint64_t)time.tv_nsec;
 }
 
+#if defined(__ORBIS__)
+/* the console's surface: the WSI's headless one on VideoOut (port/ps4_vk_wsi.cpp),
+which the instance carries as its own extension; the window is the screen */
+int host_vk_surface_make(int quiet)
+{
+	VkHeadlessSurfaceCreateInfoEXT info = { VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT };
+	PFN_vkCreateHeadlessSurfaceEXT create = (PFN_vkCreateHeadlessSurfaceEXT)
+		host_vk.get_instance_proc(host_vk.instance, "vkCreateHeadlessSurfaceEXT");
+	VkResult result;
+
+	if (B.surface)
+		return 1;
+	if (!create)
+	{
+		if (!quiet)
+			host_logf(HOST_LOG_ERROR, "vk: the instance has no vkCreateHeadlessSurfaceEXT");
+		return 0;
+	}
+	result = create(host_vk.instance, &info, NULL, &B.surface);
+	if (result != VK_SUCCESS)
+	{
+		B.surface = VK_NULL_HANDLE;
+		if (!quiet)
+			host_vk_check(result, "vkCreateHeadlessSurfaceEXT");
+		return 0;
+	}
+	return 1;
+}
+#else
 /* the window's ANativeWindow as it is now (a new one after the app was away), or NULL */
 static void *native_window(void)
 {
@@ -71,6 +102,7 @@ int host_vk_surface_make(int quiet)
 	B.native_window = native;
 	return 1;
 }
+#endif
 
 /* ---------- the swapchain */
 
@@ -109,12 +141,18 @@ static int surface_extent(const VkSurfaceCapabilitiesKHR *caps, VkExtent2D *exte
 	*extent = caps->currentExtent;
 	if (extent->width == 0xffffffffu)
 	{
+#if defined(__ORBIS__)
+		/* (the console's VideoOut mode) */
+		extent->width = 1920;
+		extent->height = 1080;
+#else
 		int width = 0, height = 0;
 
 		if (host_vk_window)
 			SDL_GetWindowSizeInPixels((SDL_Window *)host_vk_window, &width, &height);
 		extent->width = (uint32_t)width;
 		extent->height = (uint32_t)height;
+#endif
 	}
 	return extent->width && extent->height;
 }
@@ -335,11 +373,13 @@ void host_vk_surface_lost(const char *where)
 static int ensure_swapchain(void)
 {
 	VkSurfaceTransformFlagBitsKHR transform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+#if !defined(__ORBIS__)
 	void *native = native_window();
 
 	/* the window has a new ANativeWindow: the surface is on the old one */
 	if (B.surface && native != B.native_window)
 		host_vk_surface_lost(native ? "the window's ANativeWindow changed" : "the window has no ANativeWindow");
+#endif
 	if (B.chain.handle)
 		return 1;
 	if (B.lost_at)

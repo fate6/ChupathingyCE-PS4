@@ -34,9 +34,11 @@ a pipeline (a module made from a file by find is, briefly: it takes fractions of
 #include "glslang/Include/glslang_c_interface.h"
 #include "glslang/Public/resource_limits_c.h"
 
+#if !defined(__ORBIS__)
 #include <SDL3/SDL.h>
-#include <dirent.h>
 #include <dlfcn.h>
+#endif
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -44,7 +46,9 @@ a pipeline (a module made from a file by find is, briefly: it takes fractions of
 #include <string.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#if !defined(__ORBIS__)
 #include <sys/syscall.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -96,6 +100,25 @@ static int glslang_load(char *message, size_t message_size)
 		snprintf(message, message_size, "glslang did not load");
 		return 0;
 	}
+#if defined(__ORBIS__)
+	/* (linked into the eboot: the PS4 build of glslang in the sysroot, the
+	same C interface, no library to load at run time) */
+	G.initialize_process = glslang_initialize_process;
+	G.shader_create = glslang_shader_create;
+	G.shader_delete = glslang_shader_delete;
+	G.shader_preprocess = glslang_shader_preprocess;
+	G.shader_parse = glslang_shader_parse;
+	G.shader_info_log = glslang_shader_get_info_log;
+	G.program_create = glslang_program_create;
+	G.program_delete = glslang_program_delete;
+	G.program_add_shader = glslang_program_add_shader;
+	G.program_link = glslang_program_link;
+	G.program_spirv_generate = glslang_program_SPIRV_generate;
+	G.program_spirv_size = glslang_program_SPIRV_get_size;
+	G.program_spirv_ptr = glslang_program_SPIRV_get_ptr;
+	G.program_info_log = glslang_program_get_info_log;
+	G.default_resource = glslang_default_resource;
+#else
 	G.library = dlopen("libhalo_glslang.so", RTLD_NOW | RTLD_LOCAL);
 	if (!G.library)
 	{
@@ -127,6 +150,7 @@ static int glslang_load(char *message, size_t message_size)
 	LOAD(program_info_log, "glslang_program_get_info_log")
 	LOAD(default_resource, "glslang_default_resource")
 #undef LOAD
+#endif
 	if (!G.initialize_process())
 	{
 		host_logf(HOST_LOG_ERROR, "vk: glslang_initialize_process failed");
@@ -1035,8 +1059,10 @@ static void pipeline_unqueue(struct pipeline *pipeline)
 static void *compile_thread(void *unused)
 {
 	(void)unused;
+#if !defined(__ORBIS__)
 	/* below the game thread's priority: Android lets an app raise its own niceness */
 	setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10);
+#endif
 	pthread_mutex_lock(&S.lock);
 	for (;;)
 	{
@@ -1240,6 +1266,7 @@ void host_vk_exit(void)
 Android stops the game thread then (the surface's loss is found only when it returns), and may end the process while it is
 away: the cache is saved from SDL's own event, which is sent on the thread that runs the activity's lifecycle. */
 
+#if !defined(__ORBIS__)
 static bool lifecycle_watch(void *unused, SDL_Event *event)
 {
 	(void)unused;
@@ -1247,6 +1274,7 @@ static bool lifecycle_watch(void *unused, SDL_Event *event)
 		host_vk_pipeline_cache_save("the app went to the background");
 	return true;
 }
+#endif
 
 /* ---------- start */
 
@@ -1344,19 +1372,26 @@ void host_vk_services_start(void)
 	VkDescriptorSetLayoutBinding bindings[7];
 	VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
 	VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+#if defined(__ORBIS__)
+	/* (the port's save folder, port/ps4/host/host.h's HOST_SAVE_ROOT) */
+	const char *internal = "/data/OpenCE/save/vk_cache";
+#else
 	const char *internal = SDL_GetAndroidInternalStoragePath();
+#endif
 	pthread_attr_t attributes;
 	pthread_t thread;
 	unsigned index;
 
 	if (S.started)
 		return;
+#if !defined(__ORBIS__)
 	if (!internal)
 	{
 		host_logf(HOST_LOG_ERROR, "vk: no internal storage for the shader cache (%s); shaders and pipelines are not made",
 			SDL_GetError());
 		return;
 	}
+#endif
 	memset(bindings, 0, sizeof(bindings));
 	bindings[0].binding = VK_BINDING_VERTEX_CONSTANTS;
 	bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
@@ -1405,5 +1440,7 @@ void host_vk_services_start(void)
 	}
 	pthread_attr_destroy(&attributes);
 	S.started = 1;
+#if !defined(__ORBIS__)
 	SDL_AddEventWatch(lifecycle_watch, NULL);
+#endif
 }

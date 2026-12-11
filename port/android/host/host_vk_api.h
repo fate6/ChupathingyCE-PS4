@@ -45,6 +45,13 @@ void host_vk_exit(void);
 /* errors the validation layer has reported so far */
 unsigned host_vk_validation_errors(void);
 
+#ifdef HALO_X32_GUEST
+/* (a guest build: the game and the backend are separate images, so the
+settings the backend reads are set through these) */
+void host_vk_set_present_mode(int mode);
+void host_vk_set_debug(int marker, int self_test);
+#endif
+
 /* the game draws with Vulkan (set before the window is made: sdl_platform.c) */
 extern int host_renderer_vulkan;
 /* the game's window, an SDL_Window, which the backend makes its surface on */

@@ -10,7 +10,7 @@ host_renderer_vulkan); this is for host_vk.c's own files.
 #ifndef HOST_VK_H
 #define HOST_VK_H
 
-#ifndef VK_USE_PLATFORM_ANDROID_KHR
+#if !defined(__ORBIS__) && !defined(VK_USE_PLATFORM_ANDROID_KHR)
 #define VK_USE_PLATFORM_ANDROID_KHR
 #endif
 #include "host_vk_driver.h"
@@ -22,11 +22,17 @@ host_renderer_vulkan); this is for host_vk.c's own files.
 /* the instance-level entry points, loaded through the driver's
 vkGetInstanceProcAddr; each is the core function, or the extension's where the
 instance is 1.0-level and the extension stands in for it */
+#if defined(__ORBIS__)
+#define HOST_VK_SURFACE_CREATE(X) X(vkCreateHeadlessSurfaceEXT)
+#else
+#define HOST_VK_SURFACE_CREATE(X) X(vkCreateAndroidSurfaceKHR)
+#endif
+
 #define HOST_VK_INSTANCE_FUNCTIONS(X) \
 	X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) \
 	X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkEnumerateDeviceExtensionProperties) \
 	X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceProperties2) X(vkGetDeviceProcAddr) \
-	X(vkCreateAndroidSurfaceKHR) X(vkDestroySurfaceKHR) X(vkCreateDevice) \
+	HOST_VK_SURFACE_CREATE(X) X(vkDestroySurfaceKHR) X(vkCreateDevice) \
 	X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceFormatProperties) \
 	X(vkGetPhysicalDeviceSurfaceSupportKHR) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) \
 	X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR)

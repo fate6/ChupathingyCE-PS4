@@ -57,6 +57,10 @@ GUEST_ABI_FLAGS = [
     "-DHALO_X32_GUEST=1",
     # their renderer's OpenGL ES path (the old name, HALO_GLES, is gone)
     "-DHALO_GL_ES=1",
+    # the game's Vulkan renderer (d3d8_vk.inl; the host backend is
+    # port/android/host/host_vk*.c, boarded on the PS4 WSI), selectable at
+    # start (display.renderer = "vulkan"); OpenGL ES stays the default
+    "-DHALO_VULKAN=1",
     # a console's build: MCC maps and Steam content compile out (HALO_MCC 0,
     # halo_port_features.h)
     "-DHALO_CONSOLE=1",
@@ -324,7 +328,7 @@ def generate_ps4_build(n: Writer, sln: Any) -> None:
         guest_abi, guest_code, "-std=gnu11", "-D_GNU_SOURCE", "-DHALO_LINUX_PLATFORM_LAYER", "-w", profile_flags, lto_flags,
         f"-include {prefix_header}", f"-include {platform_semantics_header}",
         f"-I{LINUX_DIR}/src", f"-I{LINUX_DIR}/include", f"-I{runtime_dir}",
-        f"-I{ANDROID_DIR}/include", f"-I{TOML_DIR}", f"-I{EXPAT_DIR}", f"-I{KCP_DIR}", f"-I{MONOCYPHER_DIR}",
+        f"-I{ANDROID_DIR}/include", f"-I{ANDROID_DIR}/host", f"-I{TOML_DIR}", f"-I{EXPAT_DIR}", f"-I{KCP_DIR}", f"-I{MONOCYPHER_DIR}",
         f"-I{ZLIB_DIR}", "-Isource -Isource/cseries",
         f"-I{SDL_DIR}/include", f"-I{gl_include_root}", *libc_includes, f"-idirafter {XDK_INCLUDE}",
     ])

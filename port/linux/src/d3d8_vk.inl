@@ -1609,7 +1609,11 @@ static void vk_present(void)
 		return;
 	/* (V-Sync and tuning.present_mode as every renderer reads them: the
 	swapchain's present mode follows, host_vk_present.c) */
+#ifdef HALO_X32_GUEST
+	host_vk_set_present_mode(platform_present_mode());
+#else
 	host_vk_present_mode = platform_present_mode();
+#endif
 	command = stream_command(VK_COMMAND_PRESENT, sizeof(*command));
 	surface_describe(&device.back_buffer, FALSE, &command->back_buffer, scale);
 	stream_flush();
@@ -2211,8 +2215,12 @@ static BOOL vk_initialize(void)
 		return TRUE;
 	vk.window = platform_sdl_window();
 	host_vk_window = vk.window;
+#ifdef HALO_X32_GUEST
+	host_vk_set_debug(config_boolean("debug.vk_present_marker"), config_boolean("debug.vk_self_test"));
+#else
 	host_vk_present_marker = config_boolean("debug.vk_present_marker");
 	host_vk_self_test = config_boolean("debug.vk_self_test");
+#endif
 	/* (display.vk_driver, unless its last start never drew: sdl_platform.c's start note, taken back once frames are
 	drawn, vk_present) */
 	driver = platform_vk_driver_begin();

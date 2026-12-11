@@ -1065,6 +1065,15 @@ static const struct config_setting config_settings[] =
 		"name of a driver archive (an adrenotools zip) left in the game's folder. One\n"
 		"that does not load is logged and the phone's own is used." },
 #endif
+#if defined(HALO_VULKAN) && !defined(HALO_ANDROID) && !defined(HALO_CONSOLE_NATIVE_RENDERER)
+/* the console's Vulkan renderer, over the Vulkan stack linked into the eboot
+(the game's own d3d8_vk.inl and the host backend; no driver to choose) */
+	{ "display.renderer", _config_string, "\"gl\"", "HALO_RENDERER", _environment_value, _platform_console_gl,
+		"What draws the game: \"gl\", the OpenGL ES renderer over the port's Mesa\n"
+		"(Zink on RADV), or \"vulkan\", the game's Vulkan renderer on the same RADV.\n"
+		"If Vulkan cannot start, this start draws with OpenGL ES; the setting stays,\n"
+		"so the next start tries Vulkan again. Read when Chupathingy starts." },
+#endif
 #ifdef HALO_BGFX
 /* (the phone's display.renderer is its own, above: one entry a build) */
 #ifndef HALO_VULKAN

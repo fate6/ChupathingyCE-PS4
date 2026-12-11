@@ -334,6 +334,17 @@ int host_vk_startup(const char *vk_driver, int validation, char *line, size_t si
 		free(available);
 		return fail(line, size, "vkEnumerateInstanceExtensionProperties failed (%d, %s)", (int)result, result_name(result));
 	}
+#if defined(__ORBIS__)
+	/* (the WSI's own extension, which RADV's list need not carry: it adds it
+	to the instance, port/ps4_vk_wsi.cpp) */
+	if (!has_name(available, count, VK_KHR_SURFACE_EXTENSION_NAME))
+	{
+		free(available);
+		return fail(line, size, "the instance does not offer %s (%s)", VK_KHR_SURFACE_EXTENSION_NAME, description);
+	}
+	extensions[extension_count++] = VK_KHR_SURFACE_EXTENSION_NAME;
+	extensions[extension_count++] = VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME;
+#else
 	if (!has_name(available, count, VK_KHR_SURFACE_EXTENSION_NAME) ||
 		!has_name(available, count, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME))
 	{
@@ -343,6 +354,7 @@ int host_vk_startup(const char *vk_driver, int validation, char *line, size_t si
 	}
 	extensions[extension_count++] = VK_KHR_SURFACE_EXTENSION_NAME;
 	extensions[extension_count++] = VK_KHR_ANDROID_SURFACE_EXTENSION_NAME;
+#endif
 	if (host_vk.instance_api < VK_API_VERSION_1_1)
 	{
 		if (!has_name(available, count, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
