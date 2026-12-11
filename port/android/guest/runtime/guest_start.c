@@ -25,6 +25,7 @@ extern void (*__guest_init_end[])(void);
 void __guest_start(const struct halo_guest_boot *boot);
 void __guest_thread_start(unsigned int thread);
 unsigned int __guest_thread_attach(void);
+void __guest_thread_detach(void);
 void __guest_thread_initialize_main(void);
 
 extern char **__environ;
@@ -36,7 +37,12 @@ extern unsigned long platform_contiguous_base;
 extern unsigned long platform_contiguous_size;
 #endif
 
+#ifdef HALO_X32_GUEST
+/* (the x32 guest is a plain ELF: the section the port's linker script places) */
+__attribute__((section(".guest_header"), used))
+#else
 __attribute__((section("__TEXT,__guest_header"), used))
+#endif
 const struct halo_guest_header __guest_header =
 {
 	HALO_GUEST_MAGIC,
@@ -48,6 +54,7 @@ const struct halo_guest_header __guest_header =
 	(uint32_t)__guest_start,
 	(uint32_t)__guest_thread_start,
 	(uint32_t)__guest_thread_attach,
+	(uint32_t)__guest_thread_detach,
 	(uint32_t)__guest_init_start,
 	(uint32_t)__guest_init_end,
 };

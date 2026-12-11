@@ -369,8 +369,11 @@ def generate_ps4_build(n: Writer, sln: Any) -> None:
             objects.append(guest_object(source, platform_cflags))
         else:
             objects.append(guest_object(source, runtime_cflags))
-    # (the guest's SDL functions are the runtime's port/android/guest/runtime/guest_sdl.c,
-    # which forwards to the host's host_sdl_*)
+    # the guest's SDL functions the runtime's guest_sdl.c does not answer, and the
+    # desktop units' gaps (port/ps4/guest; the Switch's guest_sdl_switch.c and
+    # game_console_gaps.c are the same shape)
+    for source in sorted((PORT_DIR / "guest").glob("*.c")):
+        objects.append(guest_object(source, runtime_cflags))
     objects.append(guest_object(guest_gl_c, runtime_cflags))
     objects.append(guest_object(guest_posix_c, runtime_cflags))
     imports_o = obj_dir / "gen" / "imports.o"

@@ -1,18 +1,23 @@
 /*
 GUEST_SDL_PS4.C
 
-The rest of the SDL3 functions the platform layer calls on the PS4. The
-Android guest's guest_sdl.c bridges those that Android's code paths use;
-the PS4 takes the desktop paths (the settings beside the game, the disc
-image's extraction, the display modes), whose SDL functions are answered here,
-in the guest, for a console with one fixed screen, no mouse, no keyboard,
-no file dialog and no SDL renderer (the extraction then shows no progress
-window).
+The SDL3 functions the game's platform layer calls on the PS4 that the
+Android guest runtime's guest_sdl.c does not answer: the desktop paths the
+port takes (the settings beside the data folder, the disc image's
+extraction, the display modes, the settings' file dialogs).
+
+The PS4 is a console with one fixed screen, no mouse, no keyboard, no file
+dialog and no SDL renderer (the extraction then shows no progress window).
+The calls that need the host (the window's size, the OpenGL context) go
+through guest_host.h's host_sdl_* imports, as guest_sdl.c's do; the rest
+answer here.
 */
 
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -23,11 +28,6 @@ window).
 #include "guest_host.h"
 
 /* ---------- atomics, mutexes, threads */
-
-int SDL_AddAtomicInt(SDL_AtomicInt *atomic, int value)
-{
-	return __atomic_fetch_add(&atomic->value, value, __ATOMIC_SEQ_CST);
-}
 
 int SDL_GetAtomicInt(SDL_AtomicInt *atomic)
 {
@@ -69,6 +69,64 @@ void SDL_DestroyMutex(SDL_Mutex *mutex)
 	}
 }
 
+/* SDL's thread: the guest's own pthreads (guest_thread.c) */
+struct ps4_thread
+{
+	pthread_t thread;
+	SDL_ThreadFunction function;
+	void *data;
+	int result;
+};
+
+static void *ps4_thread_main(void *argument)
+{
+	struct ps4_thread *thread = argument;
+
+	thread->result = thread->function(thread->data);
+	return NULL;
+}
+
+SDL_Thread *SDL_CreateThreadRuntime(SDL_ThreadFunction function, const char *name, void *data,
+	SDL_FunctionPointer begin, SDL_FunctionPointer end)
+{
+	struct ps4_thread *thread = calloc(1, sizeof(*thread));
+
+	(void)name;
+	(void)begin;
+	(void)end;
+	if (!thread)
+		return NULL;
+	thread->function = function;
+	thread->data = data;
+	if (pthread_create(&thread->thread, NULL, ps4_thread_main, thread))
+	{
+		free(thread);
+		return NULL;
+	}
+	return (SDL_Thread *)thread;
+}
+
+void SDL_WaitThread(SDL_Thread *handle, int *status)
+{
+	struct ps4_thread *thread = (struct ps4_thread *)handle;
+
+	if (!thread)
+		return;
+	pthread_join(thread->thread, NULL);
+	if (status)
+		*status = thread->result;
+	free(thread);
+}
+
+void SDL_DetachThread(SDL_Thread *handle)
+{
+	struct ps4_thread *thread = (struct ps4_thread *)handle;
+
+	/* (the struct stays: the thread frees nothing of its own) */
+	if (thread)
+		pthread_detach(thread->thread);
+}
+
 Uint64 SDL_GetTicksNS(void)
 {
 	struct timespec now;
@@ -86,39 +144,7 @@ void SDL_DelayPrecise(Uint64 nanoseconds)
 	nanosleep(&duration, NULL);
 }
 
-bool SDL_GetHintBoolean(const char *name, bool default_value)
-{
-	(void)name;
-	return default_value;
-}
-
 /* ---------- properties: none kept */
-
-SDL_PropertiesID SDL_CreateProperties(void)
-{
-	return 1;
-}
-
-void SDL_DestroyProperties(SDL_PropertiesID properties)
-{
-	(void)properties;
-}
-
-bool SDL_SetBooleanProperty(SDL_PropertiesID properties, const char *name, bool value)
-{
-	(void)properties;
-	(void)name;
-	(void)value;
-	return true;
-}
-
-bool SDL_SetNumberProperty(SDL_PropertiesID properties, const char *name, Sint64 value)
-{
-	(void)properties;
-	(void)name;
-	(void)value;
-	return true;
-}
 
 bool SDL_GetBooleanProperty(SDL_PropertiesID properties, const char *name, bool default_value)
 {
@@ -181,7 +207,6 @@ const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID display)
 
 SDL_DisplayMode **SDL_GetFullscreenDisplayModes(SDL_DisplayID display, int *count)
 {
-	/* (one allocation, as SDL's: the pointers, then the mode) */
 	SDL_DisplayMode **modes = malloc(2 * sizeof(SDL_DisplayMode *) + sizeof(SDL_DisplayMode));
 
 	(void)display;
@@ -207,7 +232,7 @@ bool SDL_GetClosestFullscreenDisplayMode(SDL_DisplayID display, int w, int h, fl
 	return true;
 }
 
-bool SDL_GetDisplayUsableBounds(SDL_DisplayID display, SDL_Rect *rect)
+bool SDL_GetDisplayBounds(SDL_DisplayID display, SDL_Rect *rect)
 {
 	SDL_DisplayMode mode = screen_mode();
 
@@ -272,6 +297,18 @@ SDL_Window *SDL_GetKeyboardFocus(void)
 	return (SDL_Window *)1;
 }
 
+SDL_WindowID SDL_GetWindowID(SDL_Window *window)
+{
+	(void)window;
+	return 1;
+}
+
+bool SDL_GetWindowRelativeMouseMode(SDL_Window *window)
+{
+	(void)window;
+	return false;
+}
+
 /* ---------- no mouse, no keyboard */
 
 bool SDL_SetWindowMouseGrab(SDL_Window *window, bool grabbed)
@@ -298,43 +335,54 @@ bool SDL_ShowCursor(void)
 	return true;
 }
 
-bool SDL_HasScreenKeyboardSupport(void)
-{
-	return false;
-}
-
-bool SDL_StartTextInputWithProperties(SDL_Window *window, SDL_PropertiesID properties)
-{
-	(void)window;
-	(void)properties;
-	return false;
-}
-
-bool SDL_StopTextInput(SDL_Window *window)
-{
-	(void)window;
-	return true;
-}
-
-bool SDL_TextInputActive(SDL_Window *window)
-{
-	(void)window;
-	return false;
-}
-
+/* (a USB keyboard's keys, as SDL's default US layout names them: the
+letters and digits as their characters, the rest by scancode; the modifiers
+change nothing, as the PS4 reads text from its own events) */
 SDL_Keycode SDL_GetKeyFromScancode(SDL_Scancode scancode, SDL_Keymod modstate, bool key_event)
 {
-	(void)scancode;
 	(void)modstate;
 	(void)key_event;
-	return SDLK_UNKNOWN;
+	if (scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z)
+		return (SDL_Keycode)('a' + (scancode - SDL_SCANCODE_A));
+	if (scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_9)
+		return (SDL_Keycode)('1' + (scancode - SDL_SCANCODE_1));
+	switch (scancode)
+	{
+	case SDL_SCANCODE_0: return SDLK_0;
+	case SDL_SCANCODE_RETURN: return SDLK_RETURN;
+	case SDL_SCANCODE_ESCAPE: return SDLK_ESCAPE;
+	case SDL_SCANCODE_BACKSPACE: return SDLK_BACKSPACE;
+	case SDL_SCANCODE_TAB: return SDLK_TAB;
+	case SDL_SCANCODE_SPACE: return SDLK_SPACE;
+	case SDL_SCANCODE_GRAVE: return SDLK_GRAVE;
+	case SDL_SCANCODE_UNKNOWN: return SDLK_UNKNOWN;
+	default: return SDL_SCANCODE_TO_KEYCODE(scancode);
+	}
+}
+
+SDL_Scancode SDL_GetScancodeFromKey(SDL_Keycode key, SDL_Keymod *modstate)
+{
+	(void)modstate;
+	if (key >= 'a' && key <= 'z')
+		return (SDL_Scancode)(SDL_SCANCODE_A + (key - 'a'));
+	if (key >= 'A' && key <= 'Z')
+		return (SDL_Scancode)(SDL_SCANCODE_A + (key - 'A'));
+	if (key >= '1' && key <= '9')
+		return (SDL_Scancode)(SDL_SCANCODE_1 + (key - '1'));
+	switch (key)
+	{
+	case SDLK_0: return SDL_SCANCODE_0;
+	case SDLK_RETURN: return SDL_SCANCODE_RETURN;
+	case SDLK_ESCAPE: return SDL_SCANCODE_ESCAPE;
+	case SDLK_BACKSPACE: return SDL_SCANCODE_BACKSPACE;
+	case SDLK_TAB: return SDL_SCANCODE_TAB;
+	case SDLK_SPACE: return SDL_SCANCODE_SPACE;
+	case SDLK_GRAVE: return SDL_SCANCODE_GRAVE;
+	default: return SDL_SCANCODE_UNKNOWN;
+	}
 }
 
 /* ---------- events */
-
-void SDL_PumpEvents(void)
-{
-}
 
 /* (only the menus' Quit pushes one: the game ends, as on Android) */
 bool SDL_PushEvent(SDL_Event *event)
@@ -413,24 +461,143 @@ bool SDL_RenderPresent(SDL_Renderer *renderer)
 
 /* ---------- audio devices: the console's output */
 
-SDL_AudioDeviceID *SDL_GetAudioPlaybackDevices(int *count)
-{
-	SDL_AudioDeviceID *devices = calloc(2, sizeof(*devices));
-
-	if (count)
-		*count = 0;
-	return devices;
-}
-
-SDL_AudioDeviceID *SDL_GetAudioRecordingDevices(int *count)
-{
-	return SDL_GetAudioPlaybackDevices(count);
-}
-
-const char *SDL_GetAudioDeviceName(SDL_AudioDeviceID device)
+bool SDL_GetAudioDeviceFormat(SDL_AudioDeviceID device, SDL_AudioSpec *spec, int *sample_frames)
 {
 	(void)device;
-	return "PS4";
+	if (spec)
+	{
+		memset(spec, 0, sizeof(*spec));
+		spec->format = SDL_AUDIO_S16LE;
+		spec->channels = 2;
+		spec->freq = 48000;
+	}
+	if (sample_frames)
+		*sample_frames = 1024;
+	return true;
+}
+
+/* ---------- gamepads: one, the console's own pads */
+
+SDL_JoystickID SDL_GetGamepadID(SDL_Gamepad *gamepad)
+{
+	return (SDL_JoystickID)(uintptr_t)gamepad;
+}
+
+Uint16 SDL_GetGamepadVendor(SDL_Gamepad *gamepad)
+{
+	(void)gamepad;
+	return 0x054c; /* Sony */
+}
+
+Uint16 SDL_GetGamepadProduct(SDL_Gamepad *gamepad)
+{
+	(void)gamepad;
+	return 0x05c4; /* DualShock 4 */
+}
+
+const char *SDL_GetGamepadName(SDL_Gamepad *gamepad)
+{
+	(void)gamepad;
+	return "Wireless Controller";
+}
+
+SDL_Joystick *SDL_GetGamepadJoystick(SDL_Gamepad *gamepad)
+{
+	return (SDL_Joystick *)gamepad;
+}
+
+bool SDL_GetJoystickButton(SDL_Joystick *joystick, int button)
+{
+	(void)joystick;
+	(void)button;
+	return false;
+}
+
+int SDL_GetNumJoystickButtons(SDL_Joystick *joystick)
+{
+	(void)joystick;
+	return 16;
+}
+
+void SDL_CloseGamepad(SDL_Gamepad *gamepad)
+{
+	(void)gamepad;
+}
+
+/* ---------- SDL's own calls the platform layer makes */
+
+bool SDL_InitSubSystem(SDL_InitFlags flags)
+{
+	(void)flags;
+	return true;
+}
+
+void SDL_Quit(void)
+{
+}
+
+int SDL_GetVersion(void)
+{
+	return SDL_VERSION;
+}
+
+const char *SDL_getenv(const char *name)
+{
+	return getenv(name);
+}
+
+int SDL_strcasecmp(const char *a, const char *b)
+{
+	return strcasecmp(a, b);
+}
+
+void SDL_SetLogOutputFunction(SDL_LogOutputFunction callback, void *userdata)
+{
+	(void)callback;
+	(void)userdata;
+}
+
+void SDL_SetLogPriority(int category, SDL_LogPriority priority)
+{
+	(void)category;
+	(void)priority;
+}
+
+SDL_PowerState SDL_GetPowerInfo(int *seconds, int *percent)
+{
+	if (seconds)
+		*seconds = -1;
+	if (percent)
+		*percent = -1;
+	return SDL_POWERSTATE_UNKNOWN;
+}
+
+/* ---------- OpenGL: the context is the host's (guest_sdl.c makes it) */
+
+bool SDL_GL_GetAttribute(SDL_GLAttr attr, int *value)
+{
+	switch (attr)
+	{
+	case SDL_GL_DOUBLEBUFFER: *value = 1; break;
+	case SDL_GL_DEPTH_SIZE: *value = 24; break;
+	case SDL_GL_STENCIL_SIZE: *value = 8; break;
+	case SDL_GL_RED_SIZE:
+	case SDL_GL_GREEN_SIZE:
+	case SDL_GL_BLUE_SIZE:
+	case SDL_GL_ALPHA_SIZE: *value = 8; break;
+	default: *value = 0; break;
+	}
+	return true;
+}
+
+void SDL_GL_ResetAttributes(void)
+{
+}
+
+bool SDL_GL_DestroyContext(SDL_GLContext context)
+{
+	(void)context;
+	return true;
 }
 
 /* ---------- files */
@@ -557,8 +724,179 @@ char **SDL_GlobDirectory(const char *path, const char *pattern, SDL_GlobFlags fl
 	return result;
 }
 
-/* no file dialog: the disc image goes in the data folder (sdl_platform.c's
-data_find_image finds it there) */
+bool SDL_CreateDirectory(const char *path)
+{
+	return mkdir(path, 0777) == 0 || errno == EEXIST;
+}
+
+/* ---------- SDL's data streams: the guest's own files */
+
+struct ps4_io
+{
+	FILE *file;
+	const unsigned char *memory;
+	size_t size;
+	size_t position;
+};
+
+SDL_IOStream *SDL_IOFromFile(const char *file, const char *mode)
+{
+	FILE *handle = fopen(file, mode);
+	struct ps4_io *stream;
+
+	if (!handle)
+		return NULL;
+	stream = calloc(1, sizeof(*stream));
+	if (!stream)
+	{
+		fclose(handle);
+		return NULL;
+	}
+	stream->file = handle;
+	return (SDL_IOStream *)stream;
+}
+
+SDL_IOStream *SDL_IOFromConstMem(const void *memory, size_t size)
+{
+	struct ps4_io *stream = calloc(1, sizeof(*stream));
+
+	if (!stream)
+		return NULL;
+	stream->memory = memory;
+	stream->size = size;
+	return (SDL_IOStream *)stream;
+}
+
+size_t SDL_ReadIO(SDL_IOStream *handle, void *pointer, size_t size)
+{
+	struct ps4_io *stream = (struct ps4_io *)handle;
+
+	if (!stream)
+		return 0;
+	if (stream->file)
+		return fread(pointer, 1, size, stream->file);
+	if (stream->position >= stream->size)
+		return 0;
+	if (size > stream->size - stream->position)
+		size = stream->size - stream->position;
+	memcpy(pointer, stream->memory + stream->position, size);
+	stream->position += size;
+	return size;
+}
+
+size_t SDL_WriteIO(SDL_IOStream *handle, const void *pointer, size_t size)
+{
+	struct ps4_io *stream = (struct ps4_io *)handle;
+
+	if (!stream || !stream->file)
+		return 0;
+	return fwrite(pointer, 1, size, stream->file);
+}
+
+Sint64 SDL_SeekIO(SDL_IOStream *handle, Sint64 offset, SDL_IOWhence whence)
+{
+	struct ps4_io *stream = (struct ps4_io *)handle;
+	int origin;
+
+	if (!stream)
+		return -1;
+	origin = whence == SDL_IO_SEEK_SET ? SEEK_SET : whence == SDL_IO_SEEK_CUR ? SEEK_CUR : SEEK_END;
+	if (stream->file)
+	{
+		if (fseek(stream->file, (long)offset, origin))
+			return -1;
+		return (Sint64)ftell(stream->file);
+	}
+	if (whence == SDL_IO_SEEK_SET)
+		stream->position = (size_t)offset;
+	else if (whence == SDL_IO_SEEK_CUR)
+		stream->position = (size_t)((Sint64)stream->position + offset);
+	else
+		stream->position = (size_t)((Sint64)stream->size + offset);
+	return (Sint64)stream->position;
+}
+
+Sint64 SDL_TellIO(SDL_IOStream *handle)
+{
+	struct ps4_io *stream = (struct ps4_io *)handle;
+
+	if (!stream)
+		return -1;
+	if (stream->file)
+		return (Sint64)ftell(stream->file);
+	return (Sint64)stream->position;
+}
+
+Sint64 SDL_GetIOSize(SDL_IOStream *handle)
+{
+	struct ps4_io *stream = (struct ps4_io *)handle;
+	long here, end;
+
+	if (!stream)
+		return -1;
+	if (!stream->file)
+		return (Sint64)stream->size;
+	here = ftell(stream->file);
+	if (here < 0 || fseek(stream->file, 0, SEEK_END))
+		return -1;
+	end = ftell(stream->file);
+	fseek(stream->file, here, SEEK_SET);
+	return (Sint64)end;
+}
+
+bool SDL_CloseIO(SDL_IOStream *handle)
+{
+	struct ps4_io *stream = (struct ps4_io *)handle;
+
+	if (!stream)
+		return false;
+	if (stream->file)
+		fclose(stream->file);
+	free(stream);
+	return true;
+}
+
+void *SDL_LoadFile(const char *file, size_t *datasize)
+{
+	FILE *handle = fopen(file, "rb");
+	long length;
+	void *data;
+
+	if (!handle)
+		return NULL;
+	if (fseek(handle, 0, SEEK_END) || (length = ftell(handle)) < 0 || fseek(handle, 0, SEEK_SET))
+	{
+		fclose(handle);
+		return NULL;
+	}
+	data = malloc((size_t)length + 1);
+	if (!data || fread(data, 1, (size_t)length, handle) != (size_t)length)
+	{
+		free(data);
+		fclose(handle);
+		return NULL;
+	}
+	fclose(handle);
+	((char *)data)[length] = 0;
+	if (datasize)
+		*datasize = (size_t)length;
+	return data;
+}
+
+bool SDL_SaveFile(const char *file, const void *data, size_t datasize)
+{
+	FILE *handle = fopen(file, "wb");
+	bool ok;
+
+	if (!handle)
+		return false;
+	ok = fwrite(data, 1, datasize, handle) == datasize;
+	fclose(handle);
+	return ok;
+}
+
+/* ---------- no file dialog: the disc image goes in the data folder
+(sdl_platform.c's data_find_image finds it there) */
 void SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void *userdata, SDL_Window *window,
 	const SDL_DialogFileFilter *filters, int nfilters, const char *default_location, bool allow_many)
 {
@@ -568,4 +906,20 @@ void SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void *userdata, SDL
 	(void)default_location;
 	(void)allow_many;
 	callback(userdata, NULL, -1);
+}
+
+/* ---------- no shared libraries (vrr.c's X11, on the desktop) */
+
+void *dlopen(const char *file, int mode)
+{
+	(void)file;
+	(void)mode;
+	return NULL;
+}
+
+void *dlsym(void *handle, const char *name)
+{
+	(void)handle;
+	(void)name;
+	return NULL;
 }
