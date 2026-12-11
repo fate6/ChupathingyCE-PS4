@@ -272,7 +272,7 @@ extra going to the texture cache (halo_port_capacity.h) */
 #define PLATFORM_CONTIGUOUS_MINIMUM 0x20000000UL
 #define PLATFORM_CONTIGUOUS_MAXIMUM 0x20000000UL
 #endif
-#elif (defined(HALO_ANDROID) && !defined(HALO_64BIT)) || defined(HALO_WINDOW_TRANSLATED)
+#elif (defined(HALO_ANDROID) && !defined(HALO_64BIT)) || defined(HALO_WINDOW_TRANSLATED) || defined(HALO_PS4)
 /* a 128 MB development kit's: Android's guest image is linked just above it
 (port/android/include/halo_android_abi.h); the Xbox 360's window is the
 console's own memory (cseries/xbox_address.h) */

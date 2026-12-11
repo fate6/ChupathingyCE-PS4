@@ -261,6 +261,12 @@ static uint32_t make_boot(const struct environment *environment)
 	boot->environment = (uint32_t)(uintptr_t)environ_list;
 	/* the PS4's pages, which musl's allocator then rounds its mappings to */
 	boot->page_size = 0x4000;
+	/* the Xbox window the host mapped, and the image where it was linked: the guest
+	reads these when built with HALO_WINDOW_REBASE (it is not, but a boot struct
+	that disagrees with the host is worse than one nothing reads) */
+	boot->contiguous_base = HALO_GUEST_WINDOW_BASE;
+	boot->image_shift = 0;
+	boot->contiguous_size = HALO_GUEST_WINDOW_SIZE;
 	return (uint32_t)(uintptr_t)boot;
 }
 
