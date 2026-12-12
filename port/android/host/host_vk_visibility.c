@@ -191,18 +191,18 @@ void host_vk_visibility_retired(unsigned slot)
 		/* a count in the target's pixels, to the game's (a screen drawn larger than the game's 480 lines) */
 		if (test->area > 1.0f)
 			samples = (uint64_t)((float)samples / test->area + 0.5f);
-		V.latest[test->index] = samples > 0xffffffffu ? 0xffffffffu : (uint32_t)samples;
+		/* (read from the game thread without B.lock: a 32-bit relaxed store/load, the
+		old count until the new one lands as before) */
+		__atomic_store_n(&V.latest[test->index], samples > 0xffffffffu ? 0xffffffffu : (uint32_t)samples,
+			__ATOMIC_RELAXED);
 	}
 	V.count[slot] = 0;
 }
 
-/* the guest asks (D3DDevice_GetVisibilityTestResult): never waits */
+/* the guest asks (D3DDevice_GetVisibilityTestResult): never waits. (No B.lock:
+the worker holds it for the whole frame's commands, and a game-thread read of one
+32-bit count is atomic; taking the lock made the guest wait the worker's 9 ms.) */
 uint32_t host_vk_visibility(uint32_t index)
 {
-	uint32_t result;
-
-	pthread_mutex_lock(&B.lock);
-	result = V.latest[index % SLOTS];
-	pthread_mutex_unlock(&B.lock);
-	return result;
+	return __atomic_load_n(&V.latest[index % SLOTS], __ATOMIC_RELAXED);
 }

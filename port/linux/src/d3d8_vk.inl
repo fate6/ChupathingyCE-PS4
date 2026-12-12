@@ -110,6 +110,8 @@ static unsigned long long vk_texture_cycles, vk_shader_cycles, vk_state_cycles;
 static unsigned long long vk_index_cycles, vk_vertex_cycles, vk_uniform_cycles;
 static unsigned long long vk_key_cycles, vk_hash_cycles, vk_lookup_cycles;
 static unsigned long vk_shader_hits, vk_shader_lookups;
+/* how many visibility results the game asked for in the window */
+static unsigned long vk_visibility_calls;
 
 static void stream_flush(void)
 {
@@ -547,6 +549,7 @@ static UINT vk_visibility_result(DWORD index, unsigned long *number)
 	*number = vk_test_number[index];
 	if (!vk.ready)
 		return 0;
+	vk_visibility_calls++;
 	return host_vk_visibility((uint32_t)index);
 }
 
@@ -1950,11 +1953,12 @@ static void vk_present(void)
 			double handover = (double)vk_handover_cycles;
 
 			platform_log("vk timing: encode %.1f%%, hand-over %.1f%%, other %.1f%% (thread cpu %.1f%%, swap %.1f%%) "
-				"of the frame (%lu draws)",
+				"of the frame (%lu draws, %lu visibility reads)",
 				100.0 * encode / frame, 100.0 * handover / frame,
 				100.0 - 100.0 * (encode + handover) / frame,
 				100.0 * (double)vk_frame_cpu_ns / (double)(vk_frame_wall_ns ? vk_frame_wall_ns : 1),
-				100.0 * (double)vk_swap_cycles / (double)(vk_frame_cycles ? vk_frame_cycles : 1), vk_encode_draws);
+				100.0 * (double)vk_swap_cycles / (double)(vk_frame_cycles ? vk_frame_cycles : 1), vk_encode_draws,
+				vk_visibility_calls);
 			if (encode > 0.0)
 			{
 				double key_c = (double)vk_key_cycles;
@@ -1991,6 +1995,7 @@ static void vk_present(void)
 		vk_index_cycles = vk_vertex_cycles = vk_uniform_cycles = 0;
 		vk_key_cycles = vk_hash_cycles = vk_lookup_cycles = 0;
 		vk_shader_hits = vk_shader_lookups = 0;
+		vk_visibility_calls = 0;
 		texture_cache_hits = texture_cache_lookups = 0;
 		vk_mirror_refs = vk_stream_refs = vk_mirror_upload_count = 0;
 		vk_mirror_upload_bytes = vk_mirror_ref_bytes = vk_stream_bytes = 0;
