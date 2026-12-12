@@ -63,7 +63,9 @@ Development switches: `debug.vk_validation`, `debug.vk_present_marker`, `debug.g
 
 Boot to the menu, the campaign (cutscenes, gameplay, profile creation, saves, checkpoints,
 Save & Quit → Continue, restart), Chupathingy's loading picture (the Xbox's own `loading.tga` when your maps folder has one), and a clean exit. 1080p at 60 fps
-with V-Sync; heavy effects (the opening area's smoke) can dip below 60.
+with V-Sync. A scene visited for the first time builds its shaders and pipelines as it goes, so
+entering a new area can hitch for a second or two while that happens; the cache keeps it for later
+runs.
 
 ## Known limits
 
