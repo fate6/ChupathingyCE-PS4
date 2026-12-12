@@ -65,7 +65,9 @@ host reads them during the call and nothing later. */
 
 #define STREAM_SIZE (4 * 1024 * 1024)
 
-static uint32_t vk_stream[STREAM_SIZE / 4];
+static uint32_t vk_stream_buffers[2][STREAM_SIZE / 4];
+static uint32_t *vk_stream = vk_stream_buffers[0];
+static unsigned stream_buffer;
 static unsigned long stream_used;
 
 /* (diagnostic: how much of a frame's cycles the draw encoder and the
@@ -95,8 +97,15 @@ static void stream_flush(void)
 	unsigned long long at = vk_cycles();
 
 	if (stream_used)
+	{
 		host_vk_submit(vk_stream, (uint32_t)stream_used);
-	stream_used = 0;
+		stream_used = 0;
+		/* the other buffer is the next to be written; its last use is done when only
+		the stream just handed over is still to be processed */
+		stream_buffer ^= 1;
+		vk_stream = vk_stream_buffers[stream_buffer];
+		host_vk_wait(1);
+	}
 	vk_handover_cycles += vk_cycles() - at;
 }
 
@@ -1889,6 +1898,7 @@ static void vk_present(void)
 	vk_picture_id = 0;
 	vk_picture_width = vk_picture_height = 0;
 	stream_flush();
+	host_vk_wait(0);
 	stats_log_frame_shown();
 	/* (the frame's end as every renderer's: display.max_fps's clock with
 	V-Sync off; sdl_platform.c leaves the swap to the swapchain) */

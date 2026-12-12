@@ -61,6 +61,7 @@ host_gl_wait_frame
 # PS4 WSI; d3d8_vk.inl)
 host_vk_startup
 host_vk_submit
+host_vk_wait
 host_vk_shader_find
 host_vk_shader_compile
 host_vk_format_supported

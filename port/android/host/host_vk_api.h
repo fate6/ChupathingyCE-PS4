@@ -22,8 +22,10 @@ after destroying what it made. line receives the text of the log line
 "renderer: ...", for either outcome. Called once, by the thread that starts
 the game, after SDL's video is up */
 int host_vk_startup(const char *vk_driver, int validation, char *line, size_t size);
-/* the renderer's commands (vk_commands.h), run during the call */
+/* the renderer's commands (vk_commands.h), queued for the backend's thread */
 void host_vk_submit(const void *commands, uint32_t size);
+/* waits until at most pending of the queued streams are still to be processed (0: all) */
+void host_vk_wait(unsigned pending);
 /* the shader service (host_vk_shaders.c): find returns a handle (1 or more)
 of the shader's module, or 0 and writes a VK_SHADER_STATUS_* to *status_out;
 compile queues GLSL (copied during the call) for the compile thread */

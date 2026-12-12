@@ -1592,25 +1592,16 @@ uint32_t host_vk_bc_supported(void)
 }
 
 /* runs size bytes of commands at commands, during the call */
-void host_vk_submit(const void *commands, uint32_t size)
+static void host_vk_process(const void *commands, uint32_t size)
 {
 	const unsigned char *at = (const unsigned char *)commands;
 	const unsigned char *end = at + size;
 	static int said_unknown;
-	uint64_t timing_begin;
 
-	if (!host_vk.instance)
-		return;
-	pthread_mutex_lock(&B.lock);
-	timing_begin = now_ns();
 	if (B.state == 0)
 		device_create();
 	if (B.state != 1 || B.dead)
-	{
-		timing_submit_ns += now_ns() - timing_begin;
-		pthread_mutex_unlock(&B.lock);
 		return;
-	}
 	B.counts.hand_overs++;
 	while (!B.dead && at + sizeof(struct vk_command_header) <= end)
 	{
@@ -1689,11 +1680,122 @@ void host_vk_submit(const void *commands, uint32_t size)
 		}
 		at += header->size;
 	}
-	pthread_mutex_unlock(&B.lock);
-	timing_submit_ns += now_ns() - timing_begin;
+}
+
+/* the streams the guest hands over are processed on a thread of their own:
+the guest encodes the next while this one is recorded. The guest keeps two
+stream buffers and waits for the one it is about to reuse (host_vk_wait). */
+#define HOST_VK_QUEUE 8
+
+struct host_vk_job
+{
+	const void *commands;
+	uint32_t size;
+};
+
+static struct
+{
+	pthread_mutex_t lock;
+	pthread_cond_t work, space;
+	struct host_vk_job jobs[HOST_VK_QUEUE];
+	unsigned head, tail, count;
+	unsigned long submitted, done;
+	pthread_t thread;
+	int started;
+} Q;
+
+static void *host_vk_worker(void *unused)
+{
+	(void)unused;
+	for (;;)
+	{
+		struct host_vk_job job;
+		uint64_t begin;
+
+		pthread_mutex_lock(&Q.lock);
+		while (!Q.count)
+			pthread_cond_wait(&Q.work, &Q.lock);
+		job = Q.jobs[Q.head];
+		Q.head = (Q.head + 1) % HOST_VK_QUEUE;
+		Q.count--;
+		pthread_cond_broadcast(&Q.space);
+		pthread_mutex_unlock(&Q.lock);
+
+		pthread_mutex_lock(&B.lock);
+		begin = now_ns();
+		host_vk_process(job.commands, job.size);
+		timing_submit_ns += now_ns() - begin;
+		pthread_mutex_unlock(&B.lock);
+
+		pthread_mutex_lock(&Q.lock);
+		Q.done++;
+		pthread_cond_broadcast(&Q.space);
+		pthread_mutex_unlock(&Q.lock);
+	}
+	return NULL;
+}
+
+void host_vk_submit(const void *commands, uint32_t size)
+{
+	uint64_t begin;
+
+	if (!host_vk.instance || !size)
+		return;
+	/* the device and the swapchain are made on the game's thread, as before, not the worker's */
+	if (B.state == 0)
+	{
+		pthread_mutex_lock(&B.lock);
+		if (B.state == 0)
+			device_create();
+		pthread_mutex_unlock(&B.lock);
+	}
+	pthread_mutex_lock(&Q.lock);
+	if (!Q.started)
+	{
+		Q.started = 1;
+		if (pthread_create(&Q.thread, NULL, host_vk_worker, NULL) != 0)
+		{
+			/* no thread: process it here, as before */
+			Q.started = 0;
+			pthread_mutex_unlock(&Q.lock);
+			pthread_mutex_lock(&B.lock);
+			begin = now_ns();
+			host_vk_process(commands, size);
+			timing_submit_ns += now_ns() - begin;
+			pthread_mutex_unlock(&B.lock);
+			pthread_mutex_lock(&Q.lock);
+			Q.submitted++;
+			Q.done++;
+			pthread_cond_broadcast(&Q.space);
+			pthread_mutex_unlock(&Q.lock);
+			return;
+		}
+	}
+	while (Q.count == HOST_VK_QUEUE)
+		pthread_cond_wait(&Q.space, &Q.lock);
+	Q.jobs[Q.tail].commands = commands;
+	Q.jobs[Q.tail].size = size;
+	Q.tail = (Q.tail + 1) % HOST_VK_QUEUE;
+	Q.count++;
+	Q.submitted++;
+	pthread_cond_signal(&Q.work);
+	pthread_mutex_unlock(&Q.lock);
+}
+
+/* waits until at most pending of the guest's streams are still to be processed
+(0: all, the present included) */
+void host_vk_wait(unsigned pending)
+{
+	pthread_mutex_lock(&Q.lock);
+	while (Q.done + pending < Q.submitted)
+		pthread_cond_wait(&Q.space, &Q.lock);
+	pthread_mutex_unlock(&Q.lock);
 }
 
 static void __attribute__((constructor)) backend_lock_init(void)
 {
 	pthread_mutex_init(&B.lock, NULL);
+	pthread_mutex_init(&Q.lock, NULL);
+	pthread_cond_init(&Q.work, NULL);
+	pthread_cond_init(&Q.space, NULL);
 }
