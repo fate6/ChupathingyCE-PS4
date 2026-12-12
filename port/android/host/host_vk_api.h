@@ -46,6 +46,8 @@ uint32_t host_vk_driver_name(char *out, uint32_t size);
 void host_vk_exit(void);
 /* errors the validation layer has reported so far */
 unsigned host_vk_validation_errors(void);
+/* the calling thread's CPU time, nanoseconds (0 where the platform cannot say) */
+uint64_t host_vk_thread_cpu_ns(void);
 
 #ifdef HALO_X32_GUEST
 /* (a guest build: the game and the backend are separate images, so the

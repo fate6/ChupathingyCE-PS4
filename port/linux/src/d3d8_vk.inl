@@ -33,6 +33,7 @@ nv2a_psh.c gained since (per-pixel lighting, the Light effects).
 
 #include <SDL3/SDL.h>
 #include <unistd.h>
+#include <time.h>
 
 #include "host_vk_api.h"
 #include "hud_hires.h"
@@ -87,7 +88,22 @@ static inline unsigned long long vk_cycles(void)
 #else
 static inline unsigned long long vk_cycles(void) { return 0; }
 #endif
+
+/* (wall time in nanoseconds: the guest's clock_gettime is the host's MONOTONIC, so
+this pairs with host_vk_thread_cpu_ns for a per-frame thread CPU share) */
+static unsigned long long vk_monotonic_ns(void)
+{
+	struct timespec time;
+
+	clock_gettime(CLOCK_MONOTONIC, &time);
+	return (unsigned long long)time.tv_sec * 1000000000ULL + (unsigned long long)time.tv_nsec;
+}
+
 static unsigned long long vk_encode_cycles, vk_handover_cycles, vk_frame_cycles, vk_frame_cycles_at;
+/* diagnostics: the frame's wall and the game thread's CPU in it, and platform_video_swap's cycles */
+static unsigned long long vk_frame_wall_ns, vk_frame_wall_ns_at;
+static unsigned long long vk_frame_cpu_ns, vk_frame_cpu_ns_at;
+static unsigned long long vk_swap_cycles;
 static unsigned long vk_encode_draws, vk_timing_frames;
 /* the encoder's parts, cycles: textures, shaders, raster state, indices, vertices, uniforms */
 static unsigned long long vk_texture_cycles, vk_shader_cycles, vk_state_cycles;
@@ -1876,13 +1892,20 @@ static void vk_present(void)
 		return;
 	{
 		unsigned long long at = vk_cycles();
+		unsigned long long wall = vk_monotonic_ns();
+		unsigned long long cpu = host_vk_thread_cpu_ns();
 
 		if (vk_frame_cycles_at)
 		{
 			vk_frame_cycles += at - vk_frame_cycles_at;
+			vk_frame_wall_ns += wall - vk_frame_wall_ns_at;
+			if (vk_frame_cpu_ns_at && cpu)
+				vk_frame_cpu_ns += cpu - vk_frame_cpu_ns_at;
 			vk_timing_frames++;
 		}
 		vk_frame_cycles_at = at;
+		vk_frame_wall_ns_at = wall;
+		vk_frame_cpu_ns_at = cpu;
 	}
 	/* (V-Sync and tuning.present_mode as every renderer reads them: the
 	swapchain's present mode follows, host_vk_present.c) */
@@ -1906,7 +1929,12 @@ static void vk_present(void)
 	stats_log_frame_shown();
 	/* (the frame's end as every renderer's: display.max_fps's clock with
 	V-Sync off; sdl_platform.c leaves the swap to the swapchain) */
-	platform_video_swap();
+	{
+		unsigned long long swap_at = vk_cycles();
+
+		platform_video_swap();
+		vk_swap_cycles += vk_cycles() - swap_at;
+	}
 	targets_known = FALSE;
 	data_id = 0;
 	puts_reset();
@@ -1921,9 +1949,12 @@ static void vk_present(void)
 			double encode = (double)vk_encode_cycles;
 			double handover = (double)vk_handover_cycles;
 
-			platform_log("vk timing: encode %.1f%%, hand-over %.1f%%, other %.1f%% of the frame (%lu draws)",
+			platform_log("vk timing: encode %.1f%%, hand-over %.1f%%, other %.1f%% (thread cpu %.1f%%, swap %.1f%%) "
+				"of the frame (%lu draws)",
 				100.0 * encode / frame, 100.0 * handover / frame,
-				100.0 - 100.0 * (encode + handover) / frame, vk_encode_draws);
+				100.0 - 100.0 * (encode + handover) / frame,
+				100.0 * (double)vk_frame_cpu_ns / (double)(vk_frame_wall_ns ? vk_frame_wall_ns : 1),
+				100.0 * (double)vk_swap_cycles / (double)(vk_frame_cycles ? vk_frame_cycles : 1), vk_encode_draws);
 			if (encode > 0.0)
 			{
 				double key_c = (double)vk_key_cycles;
@@ -1952,6 +1983,9 @@ static void vk_present(void)
 		}
 		vk_timing_frames = 0;
 		vk_encode_cycles = vk_handover_cycles = vk_frame_cycles = 0;
+		vk_frame_wall_ns = vk_frame_wall_ns_at = 0;
+		vk_frame_cpu_ns = vk_frame_cpu_ns_at = 0;
+		vk_swap_cycles = 0;
 		vk_encode_draws = 0;
 		vk_texture_cycles = vk_shader_cycles = vk_state_cycles = 0;
 		vk_index_cycles = vk_vertex_cycles = vk_uniform_cycles = 0;

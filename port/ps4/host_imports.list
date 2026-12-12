@@ -70,6 +70,7 @@ host_vk_visibility
 host_vk_driver_name
 host_vk_exit
 host_vk_validation_errors
+host_vk_thread_cpu_ns
 host_vk_set_present_mode
 host_vk_set_debug
 host_vk_set_async

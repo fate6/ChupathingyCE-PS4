@@ -36,6 +36,7 @@ int host_vk_async_pipelines;
 guest's work, the hand-overs and the present, wall time in nanoseconds over
 the last 60 frames */
 static uint64_t timing_submit_ns, timing_present_ns, timing_frame_ns;
+static uint64_t timing_submit_cpu_ns;
 static uint64_t timing_last_present_ns;
 /* how long a hand-over waited in the queue before the worker took it, and how many */
 static uint64_t timing_queue_ns;
@@ -57,6 +58,19 @@ static uint64_t now_ns(void)
 
 	clock_gettime(CLOCK_MONOTONIC, &time);
 	return (uint64_t)time.tv_sec * 1000000000ull + (uint64_t)time.tv_nsec;
+}
+
+/* (the guest's clock_gettime maps every clock but REALTIME to MONOTONIC, so this
+is the backend's own: CLOCK_THREAD_CPUTIME_ID on the calling thread) */
+uint64_t host_vk_thread_cpu_ns(void)
+{
+#ifdef CLOCK_THREAD_CPUTIME_ID
+	struct timespec time;
+
+	if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time) == 0)
+		return (uint64_t)time.tv_sec * 1000000000ull + (uint64_t)time.tv_nsec;
+#endif
+	return 0;
 }
 
 int host_vk_check(VkResult result, const char *call)
@@ -1189,10 +1203,11 @@ static void log_statistics(void)
 		double submit = (double)timing_submit_ns / 1e6 / (double)(c->frames ? c->frames : 1);
 		double present = (double)timing_present_ns / 1e6 / (double)(c->frames ? c->frames : 1);
 		double queue = (double)timing_queue_ns / 1e6 / (double)(timing_queue_jobs ? timing_queue_jobs : 1);
+		double commands_cpu = (double)timing_submit_cpu_ns / 1e6 / (double)(c->frames ? c->frames : 1);
 
 		host_logf(HOST_LOG_INFO, "vk: timing: frame %.1f ms; guest %.1f, hand-over %.1f (present %.1f, queue %.1f, "
-			"commands %.1f); %u draws a frame", frame, frame - submit, submit, present, queue, submit - present,
-			c->draws_made / (c->frames ? c->frames : 1));
+			"commands %.1f wall %.1f cpu); %u draws a frame", frame, frame - submit, submit, present, queue,
+			submit - present, commands_cpu, c->draws_made / (c->frames ? c->frames : 1));
 	}
 	{
 		char sections[200];
@@ -1208,6 +1223,7 @@ static void log_statistics(void)
 	c->target_changes = 0;
 	c->data_records = c->data_bytes = 0;
 	timing_submit_ns = timing_present_ns = timing_frame_ns = 0;
+	timing_submit_cpu_ns = 0;
 	timing_queue_ns = 0;
 	timing_queue_jobs = 0;
 	timing_frame_count = 0;
@@ -1730,9 +1746,14 @@ static void *host_vk_worker(void *unused)
 
 		pthread_mutex_lock(&B.lock);
 		begin = now_ns();
-		timing_queue_ns += begin - job.queued;
-		timing_queue_jobs++;
-		host_vk_process(job.commands, job.size);
+		{
+			uint64_t cpu_begin = host_vk_thread_cpu_ns();
+
+			timing_queue_ns += begin - job.queued;
+			timing_queue_jobs++;
+			host_vk_process(job.commands, job.size);
+			timing_submit_cpu_ns += host_vk_thread_cpu_ns() - cpu_begin;
+		}
 		timing_submit_ns += now_ns() - begin;
 		pthread_mutex_unlock(&B.lock);
 
@@ -1769,7 +1790,12 @@ void host_vk_submit(const void *commands, uint32_t size)
 			pthread_mutex_unlock(&Q.lock);
 			pthread_mutex_lock(&B.lock);
 			begin = now_ns();
-			host_vk_process(commands, size);
+			{
+				uint64_t cpu_begin = host_vk_thread_cpu_ns();
+
+				host_vk_process(commands, size);
+				timing_submit_cpu_ns += host_vk_thread_cpu_ns() - cpu_begin;
+			}
 			timing_submit_ns += now_ns() - begin;
 			timing_queue_jobs++;
 			pthread_mutex_unlock(&B.lock);
