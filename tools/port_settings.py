@@ -265,6 +265,8 @@ SCREENS = {
                  "Platform logos and the Delta mark beside names.\nOff shows just names and scores.", None),
                 ("POWERUP TIMERS:", "display.powerup_timers", ON_OFF,
                  "Show the time left on your powerups.", None),
+                ("FPS COUNTER:", "display.fps_counter", ON_OFF,
+                 "The game's own frame rate at the bottom right,\nthe mean over half a second.", None),
                 ("MATCH TIMER:", "display.match_timer",
                  [("OFF", "off"), ("REMAINING", "remaining"), ("ELAPSED", "elapsed")],
                  "Show the time left, or the time played, in multiplayer.", None),

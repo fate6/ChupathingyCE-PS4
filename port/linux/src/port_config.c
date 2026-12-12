@@ -481,6 +481,10 @@ static const struct config_setting config_settings[] =
 		"A line a second in the log with the frame rate, the mode, the map, the\n"
 		"renderer and the size of the 3D view, for a bug report or to compare two\n"
 		"builds. Nothing is drawn and nothing is sent; off by default." },
+	{ "display.fps_counter", _config_boolean, "false", "HALO_FPS_COUNTER", _environment_value, _platform_all,
+		"The game's own frame rate counter in the bottom right corner: the mean\n"
+		"over half a second, counted each frame once (split screen draws it once).\n"
+		"For a test or a bug report; off by default." },
 	{ "display.anti_aliasing", _config_string, DEFAULT_ANTI_ALIASING, "HALO_ANTI_ALIASING", _environment_value,
 		_platform_all,
 		"Smooth jagged edges: \"off\", \"fxaa\", \"smaa\", \"ssaa2x\", \"msaa2x\",\n"

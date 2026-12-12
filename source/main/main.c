@@ -3932,6 +3932,17 @@ static void main_version_watermark_render(
 void main_framerate_render(
 	void)
 {
+	extern int config_boolean(char const *name);
+	static int fps_counter_config = -1;
+	int fps_counter = config_boolean("display.fps_counter") != 0;
+
+	/* (the setting, and the console's display_framerate once it has changed it: only a change of the
+	setting overrides the game's own) */
+	if (fps_counter != fps_counter_config)
+	{
+		fps_counter_config = fps_counter;
+		display_framerate = fps_counter;
+	}
 	main_version_watermark_render();
 
 	if (display_framerate)
