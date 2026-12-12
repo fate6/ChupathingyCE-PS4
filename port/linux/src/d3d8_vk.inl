@@ -916,9 +916,17 @@ static void raster_state_make(struct vk_command_draw *draw, BOOL has_color, BOOL
 	/* D3DRS_ZBIAS is expressed in these states (D3DDevice_SetRenderState_ZBias): a polygon offset's units and slope factor */
 	if (rs[D3DRS_SOLIDOFFSETENABLE])
 	{
+		static float bias_scale = -1.0f;
+
+		if (bias_scale < 0.0f)
+		{
+			bias_scale = (float)config_real("debug.vk_depth_bias_scale");
+			if (!(bias_scale > 0.0f))
+				bias_scale = 1.0f;
+		}
 		state->depth_bias = 1;
-		draw->depth_bias_slope = dword_to_float(rs[D3DRS_POLYGONOFFSETZSLOPESCALE]);
-		draw->depth_bias_constant = dword_to_float(rs[D3DRS_POLYGONOFFSETZOFFSET]);
+		draw->depth_bias_slope = dword_to_float(rs[D3DRS_POLYGONOFFSETZSLOPESCALE]) * bias_scale;
+		draw->depth_bias_constant = dword_to_float(rs[D3DRS_POLYGONOFFSETZOFFSET]) * bias_scale;
 	}
 }
 /* ---------- uniforms: the three blocks, put when they differ from what this frame last put */

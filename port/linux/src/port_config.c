@@ -1106,6 +1106,9 @@ static const struct config_setting config_settings[] =
 	{ "debug.vk_self_test", _config_boolean, "false", "HALO_VK_SELF_TEST", _environment_value, _platform_console_gl,
 		"Compile and run the renderer's shader self-test at start-up, and log what\n"
 		"it made." },
+	{ "debug.vk_depth_bias_scale", _config_real, "1.0", "HALO_VK_DEPTH_BIAS_SCALE", _environment_value, _platform_console_gl,
+		"Vulkan: multiply the game's depth bias (its decals' pull toward the\n"
+		"camera) by this, for a corner that z-fights. 1.0 is the game's own." },
 #endif
 #ifdef HALO_BGFX
 /* (the phone's display.renderer is its own, above: one entry a build) */
