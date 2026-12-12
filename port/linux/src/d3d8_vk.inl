@@ -63,7 +63,10 @@ Commands are written here over a frame and handed to the host half
 (port/android/host/host_vk*.c) at its end, or sooner if the stream fills. The
 host reads them during the call and nothing later. */
 
-#define STREAM_SIZE (4 * 1024 * 1024)
+/* (8 MiB: a busy open level writes 4-6 MiB of commands a frame; at 4 MiB the stream
+filled mid-frame and the guest met the worker twice a frame. One hand-over gives the
+worker a whole frame to record while the guest encodes the next.) */
+#define STREAM_SIZE (8 * 1024 * 1024)
 
 static uint32_t vk_stream_buffers[2][STREAM_SIZE / 4];
 static uint32_t *vk_stream = vk_stream_buffers[0];
