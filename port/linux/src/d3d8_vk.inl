@@ -1898,7 +1898,8 @@ static void vk_present(void)
 	vk_picture_id = 0;
 	vk_picture_width = vk_picture_height = 0;
 	stream_flush();
-	host_vk_wait(0);
+	/* (the backend records and presents this frame while the game's own frame clock waits: no
+	wait here for it. The next frame's first hand-over waits for this stream's buffer.) */
 	stats_log_frame_shown();
 	/* (the frame's end as every renderer's: display.max_fps's clock with
 	V-Sync off; sdl_platform.c leaves the swap to the swapchain) */
