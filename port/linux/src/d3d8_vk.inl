@@ -2103,12 +2103,9 @@ static void texture_key_make(struct texture_cache_key *key)
 
 static unsigned texture_cache_hash(const struct texture_cache_key *key)
 {
-	const unsigned char *bytes = (const unsigned char *)key;
-	unsigned hash = 2166136261u, index;
-
-	for (index = 0; index < sizeof(*key); index++)
-		hash = (hash ^ bytes[index]) * 16777619u;
-	return hash & (TEXTURE_CACHE_ENTRIES - 1);
+	/* (the word hash the shader cache uses: the 236-byte key was hashed a byte at a
+	time once a draw, a large part of the encoder's texture time at 2000 draws) */
+	return (unsigned)(vk_hash_fast(key, sizeof(*key)) & (TEXTURE_CACHE_ENTRIES - 1));
 }
 
 static int texture_cache_get(const struct texture_cache_key *key, struct vk_draw_texture *textures,
