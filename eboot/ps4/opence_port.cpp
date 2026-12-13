@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -33,8 +34,36 @@ extern "C" void _ZTH23_mesa_glapi_tls_Context() {}
 
 namespace {
 
+// The port's switches, the convention the other ports share: /data/OpenCE/env.txt, one KEY=VALUE per
+// line, '#' comments, CRLF tolerated. Read before Mesa starts, because Mesa reads its settings - and
+// the GPU identity it models (PS4_RASTER) - from the environment then, and caches them.
+void apply_env_file(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    char line[512], note[600];
+    while (fgets(line, sizeof line, f)) {
+        char* p = line;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!*p || *p == '#') continue;
+        char* eq = strchr(p, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        char* key = p;
+        char* value = eq + 1;
+        char* end = value + strlen(value);
+        while (end > value && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\r' || end[-1] == '\n')) *--end = '\0';
+        if (!*key) continue;
+        setenv(key, value, 1);
+        snprintf(note, sizeof note, "env: %s=%s", key, value);
+        host_log(4, note);
+    }
+    fclose(f);
+}
+
 // Before main: Mesa reads its settings from the environment when it starts.
 __attribute__((constructor(103))) void mesa_settings() {
+    mkdir("/data/OpenCE", 0777);
+    apply_env_file("/data/OpenCE/env.txt");
     // the GPU code of every shader (RADV's) and Zink's pipelines, kept between runs: on this CPU a shader takes the
     // driver a good part of a second
     mkdir("/data/OpenCE", 0777);
