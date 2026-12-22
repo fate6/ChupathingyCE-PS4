@@ -38,6 +38,8 @@ extern "C" VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_common_GetDeviceProcAddr(
 // port/mesa/ac_ps4_drm.c: queues a VideoOut flip behind the submitted GPU work (GPU-side flip)
 extern "C" int ac_ps4_submit_flip(int video, unsigned buffer, unsigned mode, int64_t arg);
 extern "C" void ps4_boot_trace(const char* stage);  // port/ps4_crashlog.cpp
+extern "C" int host_screen_width(void);  // port/ps4/host/host_sdl.c
+extern "C" int host_screen_height(void);
 
 namespace opence::ps4 {
 
@@ -45,6 +47,12 @@ namespace {
 
 constexpr uint32_t kMaxImages = 4;
 constexpr VkDeviceSize kFramebufferAlign = 2 << 20;  // VideoOut buffer alignment
+// RADV's PS4 scan-out marker (src/amd/vulkan/radv_image.c): asks addrlib for displayable tiling.
+constexpr VkStructureType kScanoutPS4 = VkStructureType(0x50533401);
+struct ImageScanoutPs4 {
+    VkStructureType sType;
+    const void* pNext;
+};
 
 struct Surface {
     uint32_t magic = 0x50533453;
@@ -232,11 +240,13 @@ VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceSurfaceSupportKHR(VkPhysicalDevi
 VKAPI_ATTR VkResult VKAPI_CALL GetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice, VkSurfaceKHR,
                                                                        VkSurfaceCapabilitiesKHR* caps) {
     *caps = {};
+    const uint32_t width = uint32_t(host_screen_width());
+    const uint32_t height = uint32_t(host_screen_height());
     // three: render into one while one is shown and one is queued (Zink's swapchain takes the minimum; with two, a
     // frame a little over 16.7 ms waited for the next vblank and the game dropped to 30)
     caps->minImageCount = 3;
     caps->maxImageCount = 3;
-    caps->currentExtent = {kScreenWidth, kScreenHeight};
+    caps->currentExtent = {width, height};
     caps->minImageExtent = caps->currentExtent;
     caps->maxImageExtent = caps->currentExtent;
     caps->maxImageArrayLayers = 1;
@@ -314,6 +324,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     auto sc = new Swapchain();
     sc->device = device;
     sc->image_count = std::clamp<uint32_t>(info->minImageCount, 2, kMaxImages);
+    const uint32_t swapchain_width = info->imageExtent.width;
+    const uint32_t swapchain_height = info->imageExtent.height;
+    // 4K VideoOut only accepts displayable-tiled buffers on a PS4 Pro; 1080p stays linear.
+    const bool tiled = swapchain_width > 1920 || swapchain_height > 1080;
     // IMMEDIATE flips at the next scanline (tearing); everything else at the next vblank.
     sc->flip_mode =
         info->presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? ORBIS_VIDEO_OUT_FLIP_HSYNC : ORBIS_VIDEO_OUT_FLIP_VSYNC;
@@ -324,16 +338,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     auto bind = device_fn<PFN_vkBindImageMemory>(device, "vkBindImageMemory");
     auto layout_of = device_fn<PFN_vkGetImageSubresourceLayout>(device, "vkGetImageSubresourceLayout");
     void* addresses[kMaxImages]{};
-    uint32_t pitch = kScreenWidth;
+    uint32_t pitch = swapchain_width;
     for (uint32_t k = 0; k < sc->image_count; k++) {
+        ImageScanoutPs4 scanout_marker{kScanoutPS4, nullptr};
         VkImageCreateInfo ici{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ici.pNext = tiled ? &scanout_marker : nullptr;
         ici.imageType = VK_IMAGE_TYPE_2D;
         ici.format = VK_FORMAT_R8G8B8A8_UNORM;
-        ici.extent = {kScreenWidth, kScreenHeight, 1};
+        ici.extent = {swapchain_width, swapchain_height, 1};
         ici.mipLevels = 1;
         ici.arrayLayers = 1;
         ici.samples = VK_SAMPLE_COUNT_1_BIT;
-        ici.tiling = VK_IMAGE_TILING_LINEAR;
+        ici.tiling = tiled ? VK_IMAGE_TILING_OPTIMAL : VK_IMAGE_TILING_LINEAR;
         ici.usage = info->imageUsage | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         ici.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         step("wsi: image %u: vkCreateImage", k);
@@ -379,7 +395,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     }
     OrbisVideoOutBufferAttribute attribute;
     sceVideoOutSetBufferAttribute(&attribute, ORBIS_VIDEO_OUT_PIXEL_FORMAT_A8B8G8R8_SRGB,
-                                  ORBIS_VIDEO_OUT_TILING_MODE_LINEAR, 0, kScreenWidth, kScreenHeight, pitch);
+                                  tiled ? ORBIS_VIDEO_OUT_TILING_MODE_TILE : ORBIS_VIDEO_OUT_TILING_MODE_LINEAR, 0,
+                                  swapchain_width, swapchain_height, pitch);
     // Two buffer index ranges in turn, so a new swapchain can register while the old one is still on screen.
     sc->first_buffer = g_next_first_buffer;
     g_next_first_buffer = g_next_first_buffer == 0 ? 8 : 0;
@@ -392,8 +409,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         free_swapchain(sc);
         return VK_ERROR_INITIALIZATION_FAILED;
     }
-    log("ps4/wsi: swapchain of %u images %ux%u pitch %u, buffers %d+, %s flips", sc->image_count, kScreenWidth,
-        kScreenHeight, pitch, sc->first_buffer, sc->flip_mode == ORBIS_VIDEO_OUT_FLIP_VSYNC ? "vsync" : "hsync");
+    log("ps4/wsi: swapchain of %u images %ux%u pitch %u %s, buffers %d+, %s flips", sc->image_count, swapchain_width,
+        swapchain_height, pitch, tiled ? "tiled" : "linear", sc->first_buffer,
+        sc->flip_mode == ORBIS_VIDEO_OUT_FLIP_VSYNC ? "vsync" : "hsync");
     *swapchain = reinterpret_cast<VkSwapchainKHR>(sc);
     return VK_SUCCESS;
 }

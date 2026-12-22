@@ -33,6 +33,11 @@ upload, which have threads of their own.
 #include "sdl_platform.h"
 #include "port_config.h"
 #include "posix.h"
+#ifdef HALO_GL_ES
+/* (the desktop formats and enumerants the launcher's screenshot reads in:
+ES has GL_RGBA) */
+#define GL_BGRA GL_RGBA
+#endif
 #include "gl.h"
 #include "xgpu.h"
 #include "ui_overlay.h"

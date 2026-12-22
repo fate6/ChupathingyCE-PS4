@@ -31,6 +31,10 @@ and the debug keyboard that the game's console reads.
 #include "map_pack_folders.h"
 #include "../game/content_map_header.h"
 #include "../game/game_assets.h"
+#ifdef HALO_PS4
+/* (the console's own keyboard: the host's IME dialog, guest_host.h) */
+#include "guest_host.h"
+#endif
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -3525,6 +3529,63 @@ int platform_clipboard_get(char *text, int size)
 void platform_clipboard_set(const char *text)
 {
 	SDL_SetClipboardText(text);
+}
+
+/* ---------- the console's own text entry dialog
+
+The PS4 has no keyboard: its IME dialog is the system's on-screen keyboard
+(host_ime.c), shown for a menu's text field (menu_functions.c) with the
+field's text. Elsewhere there is none and the keyboard types into the field. */
+
+int platform_text_dialog_available(void)
+{
+#ifdef HALO_PS4
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+int platform_text_dialog_open(const char *title, const char *placeholder, const char *text, int maximum,
+	int masked)
+{
+#ifdef HALO_PS4
+	return host_ime_dialog_open(title, placeholder, text, maximum, masked);
+#else
+	(void)title;
+	(void)placeholder;
+	(void)text;
+	(void)maximum;
+	(void)masked;
+	return -1;
+#endif
+}
+
+int platform_text_dialog_poll(char *text, int size)
+{
+#ifdef HALO_PS4
+	return host_ime_dialog_poll(text, (unsigned int)size);
+#else
+	(void)text;
+	(void)size;
+	return 0;
+#endif
+}
+
+void platform_text_dialog_cancel(void)
+{
+#ifdef HALO_PS4
+	host_ime_dialog_cancel();
+#endif
+}
+
+int platform_text_dialog_active(void)
+{
+#ifdef HALO_PS4
+	return host_ime_dialog_active();
+#else
+	return 0;
+#endif
 }
 
 /* the battery, for the Guide's card: 1 running on it, 2 charging, 0 none

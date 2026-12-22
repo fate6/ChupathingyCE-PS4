@@ -194,6 +194,8 @@ static VkFormat format_of(uint32_t format)
 	case VK_IMAGE_FORMAT_BC1: return VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
 	case VK_IMAGE_FORMAT_BC2: return VK_FORMAT_BC2_UNORM_BLOCK;
 	case VK_IMAGE_FORMAT_BC3: return VK_FORMAT_BC3_UNORM_BLOCK;
+	case VK_IMAGE_FORMAT_RGBA: return VK_FORMAT_R8G8B8A8_UNORM;
+	case VK_IMAGE_FORMAT_R8: return VK_FORMAT_R8_UNORM;
 	default: return VK_FORMAT_B8G8R8A8_UNORM;
 	}
 }
@@ -211,8 +213,10 @@ static uint32_t level_bytes(const struct host_vk_image *image, unsigned level)
 	unsigned width = level_dimension(image->width, level), height = level_dimension(image->height, level);
 	unsigned depth = level_dimension(image->depth, level);
 
-	if (image->format == VK_IMAGE_FORMAT_BGRA)
+	if (image->format == VK_IMAGE_FORMAT_BGRA || image->format == VK_IMAGE_FORMAT_RGBA)
 		return width * height * depth * 4;
+	if (image->format == VK_IMAGE_FORMAT_R8)
+		return width * height * depth;
 	return ((width + 3) / 4) * ((height + 3) / 4) * (image->format == VK_IMAGE_FORMAT_BC1 ? 8 : 16) * depth;
 }
 
@@ -409,16 +413,19 @@ void host_vk_texture_data_command(const struct vk_command_texture_data *command)
 	bytes = level_bytes(image, command->level);
 	if (command->rows)
 	{
-		/* rows of a 2D BGRA level */
+		/* rows of a 2D BGRA, RGBA or R8 level */
 		unsigned height = level_dimension(image->height, command->level);
+		uint32_t texel = image->format == VK_IMAGE_FORMAT_R8 ? 1 : 4;
 
-		if (image->format != VK_IMAGE_FORMAT_BGRA || image->kind != VK_IMAGE_2D || command->top >= height ||
-			command->rows > height - command->top)
+		if (image->kind != VK_IMAGE_2D ||
+			(image->format != VK_IMAGE_FORMAT_BGRA && image->format != VK_IMAGE_FORMAT_RGBA &&
+				image->format != VK_IMAGE_FORMAT_R8) ||
+			command->top >= height || command->rows > height - command->top)
 		{
 			B.counts.textures_skipped++;
 			return;
 		}
-		bytes = level_dimension(image->width, command->level) * command->rows * 4;
+		bytes = level_dimension(image->width, command->level) * command->rows * texel;
 	}
 	if (!host_vk_data_find(command->data.id, command->data.offset, bytes, &buffer, &offset))
 	{

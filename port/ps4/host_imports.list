@@ -74,3 +74,8 @@ host_vk_thread_cpu_ns
 host_vk_set_present_mode
 host_vk_set_debug
 host_vk_set_async
+# the console's own keyboard (the PS4 IME dialog, host_ime.c)
+host_ime_dialog_open
+host_ime_dialog_poll
+host_ime_dialog_cancel
+host_ime_dialog_active

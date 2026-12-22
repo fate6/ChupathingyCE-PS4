@@ -238,8 +238,10 @@ int posix_socket_last_error(void)
 
 int posix_socket(int family, int type, int protocol)
 {
-#ifdef SOCK_CLOEXEC
+#if defined(SOCK_CLOEXEC) && !defined(HALO_NO_SOCKET_FLAGS)
 	int result = socket(family, type | SOCK_CLOEXEC, protocol);
+#elif defined(HALO_NO_SOCKET_FLAGS)
+	int result = socket(family, type, protocol);
 #else
 	int result = socket(family, type, protocol);
 
@@ -302,13 +304,15 @@ int posix_socket_listen(int socket, int backlog)
 int posix_socket_accept(int socket, void *address, int *address_length)
 {
 	socklen_t length = address_length ? (socklen_t)*address_length : 0;
-#ifdef SOCK_CLOEXEC
+#if defined(SOCK_CLOEXEC) && !defined(HALO_NO_SOCKET_FLAGS)
 	int result = accept4(socket, address, address_length ? &length : NULL, SOCK_CLOEXEC);
 #else
 	int result = accept(socket, address, address_length ? &length : NULL);
 
+#ifndef HALO_NO_SOCKET_FLAGS
 	if (result >= 0)
 		fcntl(result, F_SETFD, FD_CLOEXEC);
+#endif
 #endif
 #ifdef SO_NOSIGPIPE
 	if (result >= 0)
@@ -686,7 +690,7 @@ posix_ulong posix_local_ipv4_address(void)
 #endif
 	/* the address the default route leaves from: a UDP socket "connected"
 	to an internet address (a documentation one; nothing is sent) has it */
-#ifdef SOCK_CLOEXEC
+#if defined(SOCK_CLOEXEC) && !defined(HALO_NO_SOCKET_FLAGS)
 	probe = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 #else
 	probe = socket(AF_INET, SOCK_DGRAM, 0);
@@ -694,6 +698,9 @@ posix_ulong posix_local_ipv4_address(void)
 	if (probe >= 0)
 	{
 		memset(&route, 0, sizeof(route));
+#ifdef HALO_SOCKADDR_LEN
+		route.sin_len = (unsigned char)sizeof(route);
+#endif
 		route.sin_family = AF_INET;
 		route.sin_port = htons(9);
 		route.sin_addr.s_addr = htonl(0xC6336401);

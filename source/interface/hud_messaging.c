@@ -153,6 +153,7 @@ symbols in this file:
 #ifdef HALO_HD_BUTTONS
 #include "../../port/linux/game/hud_buttons.h" /* port: input.hud_buttons */
 #endif
+#include "halo_ps4_buttons.h" /* port: PS4 face-button colours */
 
 #include <stddef.h>
 #ifdef HALO_64BIT
@@ -816,6 +817,12 @@ static void render_state_bitmap(
 	Edition map's: the weapons' pickup icons) */
 	real bitmap_scale = 1.0f;
 	point2d point;
+	pixel32 button_color = TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color;
+#ifdef HALO_PS4
+	/* (the PS4's white face-button glyphs in PlayStation colours) */
+	if (hud_message_button_index >= 0 && hud_message_button_index < 4)
+		button_color = (button_color & 0xFF000000u) | halo_ps4_face_button_color(hud_message_button_index);
+#endif
 
 	if (icon->frame_rate)
 		frame_index = game_time_get() / icon->frame_rate;
@@ -828,7 +835,7 @@ static void render_state_bitmap(
 	if (bitmap && _texture_cache_bitmap_get_hardware_format(
 		(struct bitmap_data *)bitmap, FALSE, TRUE))
 	{
-		if (mcc_hud_icon_draw(bitmap_group_index, bitmap, clip, cursor_bounds, color, icon, FALSE))
+		if (mcc_hud_icon_draw(bitmap_group_index, bitmap, clip, cursor_bounds, button_color, icon, FALSE))
 			return;
 #ifdef HALO_CUSTOM_EDITION
 		extern boolean ce_hud_bitmap_is_xbox_button(void const *bitmap);
@@ -863,7 +870,7 @@ static void render_state_bitmap(
 					clip,
 					scale * bitmap_scale,
 					0.0f,
-					TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color,
+					button_color,
 					FALSE);
 			}
 		}
@@ -875,7 +882,7 @@ static void render_state_bitmap(
 			clip,
 			scale * bitmap_scale,
 			0.0f,
-			TEST_FLAG(icon->flags, _hud_icon_use_color_bit) ? icon->color : color,
+			button_color,
 			FALSE);
 #endif
 		if (TEST_FLAG(icon->flags, _hud_icon_absolute_width_bit))

@@ -18,6 +18,7 @@
 extern "C" {
 int __real_getaddrinfo(const char* node, const char* service, const struct addrinfo* hints, struct addrinfo** res);
 void ps4_boot_trace(const char* stage);  // ps4_crashlog.cpp
+void host_log(int priority, const char* text);  // port/ps4/host/host_main.c
 
 // libSceNet (declared by hand: the OpenOrbis headers pull in their own socket types)
 int sceSysmoduleLoadModuleInternal(uint32_t id);
@@ -33,15 +34,23 @@ namespace {
 
 constexpr uint32_t kSysmoduleNet = 0x8000001C;  // ORBIS_SYSMODULE_INTERNAL_NET
 
+std::once_flag s_init;
+int s_pool = -1;
+
+void initialize() {
+    std::call_once(s_init, [] {
+        const int loaded = sceSysmoduleLoadModuleInternal(kSysmoduleNet);
+        const int inited = sceNetInit();
+        s_pool = sceNetPoolCreate("opence-net", 64 * 1024, 0);
+        char line[128];
+        snprintf(line, sizeof(line), "net: load=%#x init=%#x pool=%d", loaded, inited, s_pool);
+        host_log(4, line);
+    });
+}
+
 // The name's IPv4 address as text ("a.b.c.d"), from libSceNet's resolver; false if it has none.
 bool resolve(const char* name, char* text, size_t size) {
-    static std::once_flag s_init;
-    static int s_pool = -1;
-    std::call_once(s_init, [] {
-        sceSysmoduleLoadModuleInternal(kSysmoduleNet);
-        sceNetInit();
-        s_pool = sceNetPoolCreate("smw-dns", 64 * 1024, 0);
-    });
+    initialize();
     if (s_pool < 0)
         return false;
     const int resolver = sceNetResolverCreate("smw-dns", s_pool, 0);
@@ -70,6 +79,10 @@ bool isNumeric(const char* name) {
 }
 
 }  // namespace
+
+extern "C" void ps4_net_initialize(void) {
+    initialize();
+}
 
 extern "C" int __wrap_getaddrinfo(const char* node, const char* service, const struct addrinfo* hints,
                                   struct addrinfo** res) {

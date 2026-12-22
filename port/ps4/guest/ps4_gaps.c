@@ -19,6 +19,8 @@ floating point environment, and the guest's libc has no fenv subset.
 #include "crash_report.h"
 #include "modern_lighting.h"
 #include "update.h"
+#include "about.h"
+#include "../../linux/game/mcc_workshop.h"
 
 /* ---------- the ray-traced lighting: not on this console */
 
@@ -185,6 +187,20 @@ int update_launch(const char *path)
 	return 0;
 }
 
+int update_launch_with(const char *path, const char *argument)
+{
+	(void)path;
+	(void)argument;
+	return 0;
+}
+
+int update_start_in_place_with(const char *path, const char *argument)
+{
+	(void)path;
+	(void)argument;
+	return 0;
+}
+
 int update_can_start(const char *path, char *reason, int reason_size)
 {
 	(void)path;
@@ -201,6 +217,73 @@ int update_start_in_place(const char *path)
 
 int updater_restart_allowed(void)
 {
+	return 0;
+}
+
+/* ---------- the Guide's About page: this console keeps the game menu's About */
+
+void about_reset(struct about_view *view)
+{
+	(void)view;
+}
+
+int about_input(struct about_view *view, int input)
+{
+	(void)view;
+	(void)input;
+	return 0;
+}
+
+void about_render(struct about_view *view, float left, float top, float right, float bottom)
+{
+	(void)view;
+	(void)left;
+	(void)top;
+	(void)right;
+	(void)bottom;
+}
+
+const char *about_a_word(const struct about_view *view)
+{
+	(void)view;
+	return NULL;
+}
+
+/* ---------- the game list's Steam Workshop extras: no MCC on this console */
+
+int mcc_workshop_listing(char const name[128], struct mcc_workshop_item *item)
+{
+	(void)name;
+	if (item)
+	{
+		item->id[0] = 0;
+		item->title[0] = 0;
+	}
+	return 0;
+}
+
+int mcc_workshop_map_title(char const *level, wchar_t const *catalog_name, char const *item_title, char *title,
+	unsigned size)
+{
+	(void)level;
+	(void)catalog_name;
+	(void)item_title;
+	(void)title;
+	(void)size;
+	return 0;
+}
+
+/* (the dedicated server's Steam link: no Steam on this console) */
+int steam_link_progress(const char *id_text, unsigned long long *done, unsigned long long *total, char *error,
+	int error_size)
+{
+	(void)id_text;
+	(void)error;
+	(void)error_size;
+	if (done)
+		*done = 0;
+	if (total)
+		*total = 0;
 	return 0;
 }
 

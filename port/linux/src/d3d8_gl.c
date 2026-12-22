@@ -587,12 +587,41 @@ static void screen_mode_choose(long *width, float scale[2])
 	{
 		float factor = (float)lines / (float)SCREEN_HEIGHT;
 
-		if (maximum_target_size > 0 && *width * factor > (float)maximum_target_size)
-			factor = (float)maximum_target_size / (float)*width;
-		if (maximum_target_size > 0 && SCREEN_HEIGHT * factor > (float)maximum_target_size)
-			factor = (float)maximum_target_size / (float)SCREEN_HEIGHT;
-		if (factor > 1.0f)
-			scale[0] = scale[1] = factor;
+		if (lines == display_height && display_width > 0)
+		{
+			/* native: make the screen's targets exactly the display's pixels, even when the
+			game's screen width (854 for 16:9) is a rounded shape, so the present is 1:1 */
+			scale[0] = (float)display_width / (float)*width;
+			scale[1] = factor;
+			if (maximum_target_size > 0)
+			{
+				float fit = 1.0f;
+
+				if (*width * scale[0] > (float)maximum_target_size)
+					fit = (float)maximum_target_size / (*width * scale[0]);
+				if (SCREEN_HEIGHT * scale[1] > (float)maximum_target_size)
+				{
+					float height_fit = (float)maximum_target_size / (SCREEN_HEIGHT * scale[1]);
+
+					if (height_fit < fit)
+						fit = height_fit;
+				}
+				if (fit < 1.0f)
+				{
+					scale[0] *= fit;
+					scale[1] *= fit;
+				}
+			}
+		}
+		else
+		{
+			if (maximum_target_size > 0 && *width * factor > (float)maximum_target_size)
+				factor = (float)maximum_target_size / (float)*width;
+			if (maximum_target_size > 0 && SCREEN_HEIGHT * factor > (float)maximum_target_size)
+				factor = (float)maximum_target_size / (float)SCREEN_HEIGHT;
+			if (factor > 1.0f)
+				scale[0] = scale[1] = factor;
+		}
 	}
 #ifdef HALO_CONSOLE_PERFORMANCE_MODE
 	/* performance mode's fewer lines: the screen's targets drawn smaller,

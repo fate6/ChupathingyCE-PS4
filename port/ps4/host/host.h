@@ -151,11 +151,15 @@ void *host_resolve_import(const char *name);
 /* ---------- SDL and OpenGL (host_sdl.c, host_gl.c) */
 
 void *host_gl_resolve(const char *name);
-/* the swapchain's size (VideoOut's 1080p) */
-#define HOST_SCREEN_WIDTH 1920
-#define HOST_SCREEN_HEIGHT 1080
+/* the console's screen: 1920x1080 on a base PS4, 3840x2160 on a PS4 Pro;
+ * /data/OpenCE/env.txt can override with OPENCE_SCREEN_WIDTH / OPENCE_SCREEN_HEIGHT */
+int host_screen_width(void);
+int host_screen_height(void);
 /* reads the pads once a frame (host_sdl.c), from the frame's swap */
 void host_sdl_frame(void);
+/* whether a button is held on any signed-in pad (host_ime.c: the game's input
+ * stays neutral after the IME dialog until the pad is let go of) */
+int host_sdl_pad_any_button(void);
 /* the process is ending: the GL context, the window, the Vulkan device and
  * VideoOut closed (host_sdl.c) */
 void host_sdl_shutdown(void);

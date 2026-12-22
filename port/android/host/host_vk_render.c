@@ -103,6 +103,18 @@ void host_vk_wait_fence(VkFence fence, const char *what, uint64_t number)
 	{
 		host_logf(HOST_LOG_WARN, "vk: waiting for %s (submission %llu) has taken more than two seconds; waiting on",
 			what, (unsigned long long)number);
+		{
+			unsigned slot;
+
+			for (slot = 0; slot < HOST_VK_FRAMES; slot++)
+			{
+				if (B.frames[slot].fence == fence)
+				{
+					host_vk_bisect_report(slot);
+					break;
+				}
+			}
+		}
 		result = vkWaitForFences(B.device, 1, &fence, VK_TRUE, UINT64_MAX);
 		host_logf(HOST_LOG_WARN, "vk: %s (submission %llu) was ready after %.1f s", what, (unsigned long long)number,
 			(double)(now_ns() - start) / 1e9);
@@ -167,9 +179,20 @@ VkCommandBuffer host_vk_frame_command(void)
 		HOST_VK_CHECK(vkResetCommandPool(B.device, frame->pool, 0));
 		begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 		if (HOST_VK_CHECK(vkBeginCommandBuffer(frame->command, &begin)))
+		{
 			frame->recording = 1;
+			host_vk_bisect_frame_start(frame->command, (unsigned)(frame - B.frames));
+		}
 	}
 	return frame->command;
+}
+
+static const char *what_of_submit(uint64_t number)
+{
+	static char text[64];
+
+	snprintf(text, sizeof text, "the serialised frame %llu", (unsigned long long)number);
+	return text;
 }
 
 /* ends and submits the frame, numbered; wait_image is the swapchain image acquired for it (or UINT32_MAX) */
@@ -199,6 +222,27 @@ static void frame_submit(uint32_t wait_image)
 		return;
 	B.submission = frame->number;
 	frame->submitted = 1;
+
+	/* PS4 diagnostics (debug.vk_serialize): the CPU never runs ahead of the GPU. If a hang that moves
+	 * between draws under timing changes goes away with this, it is a lifetime/aliasing bug in this
+	 * backend (a resource the next frame rewrites while the GPU still reads it), not a driver issue. */
+	{
+		static int serialize = -1;
+
+		if (serialize < 0)
+		{
+			const char *value = getenv("debug.vk_serialize");
+
+			serialize = value && *value && *value != '0' ? 1 : 0;
+		}
+		if (serialize)
+		{
+			host_vk_wait_fence(frame->fence, what_of_submit(frame->number), frame->number);
+			retire(frame->number);
+			HOST_VK_CHECK(vkResetFences(B.device, 1, &frame->fence));
+			frame->submitted = 0;
+		}
+	}
 }
 
 /* submits the frame as it is and waits for it: for the self-tests, which read what the GPU wrote back; 0 if it
@@ -1273,6 +1317,7 @@ static void command_present(const struct vk_command_present *command)
 
 	host_vk_rendering_end();
 	host_vk_visibility_frame_end(cmd);
+	host_vk_textures_flush();
 	if (command->back_buffer.kind == VK_SURFACE_COLOR)
 		back_buffer = host_vk_target_get(&command->back_buffer);
 	/* the next frame starts with nothing bound (the guest tells the host its targets again) */
@@ -1289,6 +1334,7 @@ static void command_present(const struct vk_command_present *command)
 	else if (image != UINT32_MAX && !B.dead)
 		host_vk_present_queue(image);
 	host_vk_data_frame_end();
+	host_vk_overlay_clear();
 	host_vk_services_tick();
 	B.frame = (B.frame + 1) % HOST_VK_FRAMES;
 	B.counts.presents++;
@@ -1677,6 +1723,10 @@ static void host_vk_process(const void *commands, uint32_t size)
 			if (header->size >= sizeof(struct vk_command_texture_free))
 				host_vk_texture_free_command((const struct vk_command_texture_free *)header);
 			break;
+		case VK_COMMAND_OVERLAY:
+			if (header->size >= sizeof(struct vk_command_overlay))
+				host_vk_overlay_command((const struct vk_command_overlay *)header);
+			break;
 		case VK_COMMAND_COMPOSITE:
 			if (header->size >= sizeof(struct vk_command_composite))
 				host_vk_composite_command((const struct vk_command_composite *)header);
@@ -1700,6 +1750,9 @@ static void host_vk_process(const void *commands, uint32_t size)
 			at = end;
 			continue;
 		}
+		if (host_vk_bisect_enabled() && header->type != VK_COMMAND_PRESENT &&
+		    header->type != VK_COMMAND_TEXTURE_FREE)
+			host_vk_bisect_command((unsigned)header->type, (unsigned)header->size);
 		at += header->size;
 	}
 }

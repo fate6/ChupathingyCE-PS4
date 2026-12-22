@@ -4477,6 +4477,10 @@ int p2p_peer_address(unsigned char const *identifier, unsigned long *address);
 int platform_clipboard_get(char *text, int size);
 void platform_clipboard_set(char const *text);
 void platform_text_field(int typing);
+int platform_text_dialog_available(void);
+int platform_text_dialog_open(char const *title, char const *placeholder, char const *text, int maximum, int masked);
+int platform_text_dialog_poll(char *text, int size);
+void platform_text_dialog_cancel(void);
 int config_boolean(char const *name);
 void ui_widget_port_post_button(short controller_index, short button_index);
 
@@ -4554,6 +4558,8 @@ static struct
 	void (*done)(char const *text);
 	/* a password's: shown as stars (text_field_begin_masked) */
 	boolean masked;
+	/* the console's own keyboard is up for it (platform_text_dialog_open) */
+	boolean dialog;
 } text_field;
 
 /* when the field was last shown (a field not shown for a while is let go
@@ -4565,8 +4571,8 @@ static boolean text_field_editing(struct widget_instance *row)
 	return text_field.row && (!row || text_field.row == row);
 }
 
-static void text_field_begin(struct widget_instance *row, char const *text, short maximum,
-	void (*done)(char const *text))
+static void text_field_begin_full(struct widget_instance *row, char const *text, short maximum,
+	void (*done)(char const *text), boolean masked)
 {
 	struct key_stroke key;
 
@@ -4575,25 +4581,42 @@ static void text_field_begin(struct widget_instance *row, char const *text, shor
 	snprintf(text_field.before, sizeof(text_field.before), "%s", text);
 	text_field.maximum = (short)MIN(maximum, TEXT_FIELD_LENGTH - 1);
 	text_field.done = done;
-	text_field.masked = FALSE;
+	text_field.masked = masked;
+	text_field.dialog = FALSE;
 	text_field_shown_time = system_milliseconds();
 	while (input_get_key(&key))
 		;
 	platform_text_field(TRUE);
+	/* (a console's own keyboard, where it has one: the PS4's, shown with the
+	field's text; what it returns is the field's text, and its Done closes the
+	dialog while the field stays to be confirmed, as a keyboard's Enter does) */
+	if (platform_text_dialog_available() &&
+		platform_text_dialog_open("", NULL, text_field.text, text_field.maximum, masked ? 1 : 0) == 0)
+		text_field.dialog = TRUE;
+}
+
+static void text_field_begin(struct widget_instance *row, char const *text, short maximum,
+	void (*done)(char const *text))
+{
+	text_field_begin_full(row, text, maximum, done, FALSE);
 }
 
 /* a password's field: as text_field_begin, its text shown as stars */
 static void text_field_begin_masked(struct widget_instance *row, char const *text, short maximum,
 	void (*done)(char const *text))
 {
-	text_field_begin(row, text, maximum, done);
-	text_field.masked = TRUE;
+	text_field_begin_full(row, text, maximum, done, TRUE);
 }
 
 static void text_field_end(boolean keep)
 {
 	void (*done)(char const *text) = text_field.done;
 
+	if (text_field.dialog)
+	{
+		text_field.dialog = FALSE;
+		platform_text_dialog_cancel();
+	}
 	platform_text_field(FALSE);
 	text_field.row = NULL;
 	text_field.done = NULL;
@@ -4626,6 +4649,33 @@ static void text_field_show(struct widget_instance *value, char const *text, boo
 	if (editing)
 	{
 		text_field_shown_time = system_milliseconds();
+		if (text_field.dialog)
+		{
+			/* (the console's own keyboard: its text becomes the field's when
+			the player finishes; cancelling leaves the field as it was and ends
+			the editing, as B does) */
+			char entered[TEXT_FIELD_LENGTH];
+			int state = platform_text_dialog_poll(entered, sizeof(entered));
+
+			if (state == 1)
+			{
+				size_t length = 0;
+				char const *character = entered;
+
+				text_field.dialog = FALSE;
+				for (; *character && length < (size_t)text_field.maximum; character++)
+				{
+					if ((unsigned char)*character >= ' ' && (unsigned char)*character <= '~')
+						text_field.text[length++] = *character;
+				}
+				text_field.text[length] = 0;
+			}
+			else if (state == 2)
+			{
+				text_field.dialog = FALSE;
+				text_field_end(FALSE);
+			}
+		}
 		struct key_stroke key;
 
 		while (input_get_key(&key))
@@ -10106,6 +10156,8 @@ static boolean host_row_a(struct widget_instance *row, boolean *widget_deleted)
 	if (!setup)
 		return host_edit_save(row, widget_deleted);
 #endif
+	if (setup && shown != _host_row_start)
+		return TRUE;
 	return host_setup_start(row, widget_deleted);
 }
 

@@ -318,9 +318,8 @@ static int swapchain_create(struct host_vk_swapchain *chain, VkSwapchainKHR old,
 			swapchain_destroy(chain);
 			return 0;
 		}
-		if (host_vk_present_marker)
 		{
-			/* the marker is drawn in a rendering on the image */
+			/* a view of the image for the present marker and the overlay drawn over it */
 			VkImageViewCreateInfo view = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
 
 			view.image = chain->images[index];
@@ -453,6 +452,457 @@ static void extent_check(void)
 		return;
 	if (extent.width != B.chain.extent.width || extent.height != B.chain.extent.height)
 		swapchain_recreate("the surface's size changed");
+}
+
+/* ---------- the overlay (ui_overlay.c's quads over the presented picture)
+
+The guest sends VK_COMMAND_OVERLAY before VK_COMMAND_PRESENT with ui_overlay.c's vertices
+(its struct vertex: 44 bytes each) and the images it uploaded (atlas R8, icons RGBA stacked,
+picture RGBA, medals RGBA premultiplied). At the present the quads are drawn over the
+swapchain image after the blit, in a dynamic rendering with the overlay's shader (blending
+as OpenGL's separate source-alpha one, no depth test or culling). */
+
+struct overlay_push
+{
+	float cutouts[16];
+	float output_encoding[4];
+	float scale[2];
+	float icon_count;
+	float pad;
+};
+
+/* (ui_overlay.c's struct vertex) */
+#define OVERLAY_VERTEX_BYTES 44
+
+static const char overlay_vertex_source[] =
+	"#version 450\n"
+	"layout(location = 0) in vec2 a_position;\n"
+	"layout(location = 1) in vec2 a_uv;\n"
+	"layout(location = 2) in vec4 a_shape;\n"
+	"layout(location = 3) in vec2 a_edge;\n"
+	"layout(location = 4) in vec4 a_color;\n"
+	"layout(push_constant) uniform OverlayPush { vec4 cutouts[4]; vec4 output_encoding; vec2 scale; float icon_count; float pad; } pc;\n"
+	"layout(location = 0) out vec2 v_uv;\n"
+	"layout(location = 1) out vec4 v_shape;\n"
+	"layout(location = 2) out vec2 v_edge;\n"
+	"layout(location = 3) out vec4 v_color;\n"
+	"void main()\n"
+	"{\n"
+	"\tv_uv = a_uv;\n"
+	"\tv_shape = a_shape;\n"
+	"\tv_edge = a_edge;\n"
+	"\tv_color = a_color;\n"
+	"\tgl_Position = vec4(a_position * pc.scale - vec2(1.0, 1.0), 0.0, 1.0);\n"
+	"}\n";
+
+static const char overlay_fragment_source[] =
+	"#version 450\n"
+	"layout(location = 0) in vec2 v_uv;\n"
+	"layout(location = 1) in vec4 v_shape;\n"
+	"layout(location = 2) in vec2 v_edge;\n"
+	"layout(location = 3) in vec4 v_color;\n"
+	"layout(set = 0, binding = 0) uniform sampler2D atlas;\n"
+	"layout(set = 0, binding = 1) uniform sampler2D icons;\n"
+	"layout(set = 0, binding = 2) uniform sampler2D picture;\n"
+	"layout(set = 0, binding = 3) uniform sampler2D medals;\n"
+	"layout(push_constant) uniform OverlayPush { vec4 cutouts[4]; vec4 output_encoding; vec2 scale; float icon_count; float pad; } pc;\n"
+	"layout(location = 0) out vec4 fragment_color;\n"
+	"vec4 overlay_color()\n"
+	"{\n"
+	"\tfloat alpha;\n"
+	"\tvec2 p = gl_FragCoord.xy;\n"
+	"\tfor (int i = 0; i < 4; i++)\n"
+	"\t\tif (p.x >= pc.cutouts[i].x && p.y >= pc.cutouts[i].y && p.x < pc.cutouts[i].z && p.y < pc.cutouts[i].w)\n"
+	"\t\t\tdiscard;\n"
+	"\tif (v_edge.x < -4.5)\n"
+	"\t{\n"
+	"\t\tvec4 texel = texture(medals, v_uv);\n"
+	"\t\treturn vec4(texel.rgb / max(texel.a, 0.001), texel.a) * v_color;\n"
+	"\t}\n"
+	"\tif (v_edge.x < -2.5)\n"
+	"\t\treturn texture(picture, v_uv) * v_color;\n"
+	"\tif (v_edge.x < -1.5)\n"
+	"\t{\n"
+	"\t\tvec4 texel = texture(icons, vec2(v_uv.x, (v_uv.y + v_shape.x) / pc.icon_count));\n"
+	"\t\treturn vec4(texel.rgb / max(texel.a, 0.001), texel.a) * v_color;\n"
+	"\t}\n"
+	"\tif (v_uv.x >= 0.0)\n"
+	"\t\talpha = texture(atlas, v_uv).r;\n"
+	"\telse\n"
+	"\t{\n"
+	"\t\tvec2 q = abs(v_shape.xy) - v_shape.zw + vec2(v_edge.x);\n"
+	"\t\tfloat d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - v_edge.x;\n"
+	"\t\talpha = clamp(0.5 - d, 0.0, 1.0);\n"
+	"\t\tif (v_edge.y > 0.0)\n"
+	"\t\t\talpha *= clamp(d + v_edge.y + 0.5, 0.0, 1.0);\n"
+	"\t}\n"
+	"\treturn vec4(v_color.rgb, v_color.a * alpha);\n"
+	"}\n"
+	"void main()\n"
+	"{\n"
+	"\tvec4 color = overlay_color();\n"
+	"\tif (pc.output_encoding.x > 1.5)\n"
+	"\t\tcolor.rgb = min(pow(max(color.rgb, vec3(0.0)), vec3(2.2)) * pc.output_encoding.z, vec3(pc.output_encoding.w)) * pc.output_encoding.y;\n"
+	"\tfragment_color = color;\n"
+	"}\n";
+
+static struct
+{
+	int tried, init_ok, failed;
+	VkFormat format;
+	VkDescriptorSetLayout set_layout;
+	VkPipelineLayout layout;
+	VkPipeline pipeline;
+	VkSampler sampler;
+	VkDescriptorPool pool;
+	VkDescriptorSet sets[HOST_VK_FRAMES];
+	int pending;
+	VkBuffer vertex_buffer;
+	VkDeviceSize vertex_offset;
+	uint32_t vertex_count;
+	uint32_t textures[VK_OVERLAY_TEXTURES];
+	float window_width, window_height, icon_count;
+	float cutouts[4][4];
+	float output_encoding[4];
+} ov;
+
+static VkShaderModule overlay_shader_module(const char *source, int fragment, const char *what)
+{
+	VkShaderModule module = VK_NULL_HANDLE;
+	uint32_t *words = NULL;
+	size_t count = 0;
+	char message[2048];
+
+	if (!host_vk_glslang_compile(source, fragment, &words, &count, message, sizeof(message)))
+	{
+		host_logf(HOST_LOG_ERROR, "vk: cannot compile the overlay %s: %s", what, message);
+		return VK_NULL_HANDLE;
+	}
+	{
+		VkShaderModuleCreateInfo info = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+
+		info.codeSize = count * 4;
+		info.pCode = words;
+		if (!HOST_VK_CHECK(vkCreateShaderModule(B.device, &info, NULL, &module)))
+			module = VK_NULL_HANDLE;
+	}
+	free(words);
+	return module;
+}
+
+static int overlay_pipeline_make(VkFormat format)
+{
+	VkShaderModule vertex = overlay_shader_module(overlay_vertex_source, 0, "vertex shader");
+	VkShaderModule fragment = overlay_shader_module(overlay_fragment_source, 1, "fragment shader");
+	VkPipelineShaderStageCreateInfo stages[2] = { { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO },
+		{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO } };
+	VkVertexInputBindingDescription binding;
+	VkVertexInputAttributeDescription attributes[5];
+	VkPipelineVertexInputStateCreateInfo vertex_input = { VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO };
+	VkPipelineInputAssemblyStateCreateInfo assembly = { VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO };
+	VkPipelineViewportStateCreateInfo viewport = { VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO };
+	VkPipelineRasterizationStateCreateInfo raster = { VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO };
+	VkPipelineMultisampleStateCreateInfo multisample = { VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO };
+	VkPipelineColorBlendAttachmentState blend_attachment;
+	VkPipelineColorBlendStateCreateInfo blend = { VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO };
+	VkDynamicState dynamic_states[2] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+	VkPipelineDynamicStateCreateInfo dynamic = { VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO };
+	VkPipelineRenderingCreateInfo rendering = { VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO };
+	VkGraphicsPipelineCreateInfo info = { VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO };
+	VkPipeline pipeline = VK_NULL_HANDLE;
+
+	memset(attributes, 0, sizeof(attributes));
+	attributes[0].location = 0;
+	attributes[0].binding = 0;
+	attributes[0].format = VK_FORMAT_R32G32_SFLOAT;
+	attributes[0].offset = 0;
+	attributes[1].location = 1;
+	attributes[1].binding = 0;
+	attributes[1].format = VK_FORMAT_R32G32_SFLOAT;
+	attributes[1].offset = 8;
+	attributes[2].location = 2;
+	attributes[2].binding = 0;
+	attributes[2].format = VK_FORMAT_R32G32B32A32_SFLOAT;
+	attributes[2].offset = 16;
+	attributes[3].location = 3;
+	attributes[3].binding = 0;
+	attributes[3].format = VK_FORMAT_R32G32_SFLOAT;
+	attributes[3].offset = 32;
+	attributes[4].location = 4;
+	attributes[4].binding = 0;
+	attributes[4].format = VK_FORMAT_R8G8B8A8_UNORM;
+	attributes[4].offset = 40;
+	binding.binding = 0;
+	binding.stride = OVERLAY_VERTEX_BYTES;
+	binding.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+	stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+	stages[0].module = vertex;
+	stages[0].pName = "main";
+	stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+	stages[1].module = fragment;
+	stages[1].pName = "main";
+	vertex_input.vertexBindingDescriptionCount = 1;
+	vertex_input.pVertexBindingDescriptions = &binding;
+	vertex_input.vertexAttributeDescriptionCount = 5;
+	vertex_input.pVertexAttributeDescriptions = attributes;
+	assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+	viewport.viewportCount = 1;
+	viewport.scissorCount = 1;
+	raster.polygonMode = VK_POLYGON_MODE_FILL;
+	raster.cullMode = VK_CULL_MODE_NONE;
+	raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+	raster.lineWidth = 1.0f;
+	multisample.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+	memset(&blend_attachment, 0, sizeof(blend_attachment));
+	blend_attachment.blendEnable = VK_TRUE;
+	blend_attachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+	blend_attachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+	blend_attachment.colorBlendOp = VK_BLEND_OP_ADD;
+	blend_attachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+	blend_attachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+	blend_attachment.alphaBlendOp = VK_BLEND_OP_ADD;
+	blend_attachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+		VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+	blend.attachmentCount = 1;
+	blend.pAttachments = &blend_attachment;
+	dynamic.dynamicStateCount = 2;
+	dynamic.pDynamicStates = dynamic_states;
+	rendering.colorAttachmentCount = 1;
+	rendering.pColorAttachmentFormats = &format;
+	info.pNext = &rendering;
+	info.stageCount = 2;
+	info.pStages = stages;
+	info.pVertexInputState = &vertex_input;
+	info.pInputAssemblyState = &assembly;
+	info.pViewportState = &viewport;
+	info.pRasterizationState = &raster;
+	info.pMultisampleState = &multisample;
+	info.pColorBlendState = &blend;
+	info.pDynamicState = &dynamic;
+	info.layout = ov.layout;
+	info.basePipelineIndex = -1;
+	if (!HOST_VK_CHECK(vkCreateGraphicsPipelines(B.device, VK_NULL_HANDLE, 1, &info, NULL, &pipeline)))
+		pipeline = VK_NULL_HANDLE;
+	if (vertex)
+		vkDestroyShaderModule(B.device, vertex, NULL);
+	if (fragment)
+		vkDestroyShaderModule(B.device, fragment, NULL);
+	if (pipeline)
+	{
+		if (ov.pipeline)
+			vkDestroyPipeline(B.device, ov.pipeline, NULL);
+		ov.pipeline = pipeline;
+		ov.format = format;
+		return 1;
+	}
+	return 0;
+}
+
+static int overlay_init(void)
+{
+	if (ov.init_ok)
+		return 1;
+	if (ov.failed)
+		return 0;
+	if (!ov.tried)
+	{
+		VkDescriptorSetLayoutBinding bindings[4];
+		VkDescriptorSetLayoutCreateInfo set_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
+		VkPushConstantRange range;
+		VkPipelineLayoutCreateInfo layout_info = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+		VkSamplerCreateInfo sampler = { VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
+		VkDescriptorPoolSize pool_size;
+		VkDescriptorPoolCreateInfo pool_info = { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
+		VkDescriptorSetLayout layouts[HOST_VK_FRAMES];
+		int index;
+
+		ov.tried = 1;
+		memset(bindings, 0, sizeof(bindings));
+		for (index = 0; index < 4; index++)
+		{
+			bindings[index].binding = index;
+			bindings[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			bindings[index].descriptorCount = 1;
+			bindings[index].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+		}
+		set_info.bindingCount = 4;
+		set_info.pBindings = bindings;
+		if (!HOST_VK_CHECK(vkCreateDescriptorSetLayout(B.device, &set_info, NULL, &ov.set_layout)))
+			goto fail;
+		range.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+		range.offset = 0;
+		range.size = sizeof(struct overlay_push);
+		layout_info.setLayoutCount = 1;
+		layout_info.pSetLayouts = &ov.set_layout;
+		layout_info.pushConstantRangeCount = 1;
+		layout_info.pPushConstantRanges = &range;
+		if (!HOST_VK_CHECK(vkCreatePipelineLayout(B.device, &layout_info, NULL, &ov.layout)))
+			goto fail;
+		sampler.magFilter = VK_FILTER_LINEAR;
+		sampler.minFilter = VK_FILTER_LINEAR;
+		sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+		sampler.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		sampler.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+		sampler.maxLod = 0.0f;
+		if (!HOST_VK_CHECK(vkCreateSampler(B.device, &sampler, NULL, &ov.sampler)))
+			goto fail;
+		pool_size.type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		pool_size.descriptorCount = 4 * HOST_VK_FRAMES;
+		pool_info.maxSets = HOST_VK_FRAMES;
+		pool_info.poolSizeCount = 1;
+		pool_info.pPoolSizes = &pool_size;
+		if (!HOST_VK_CHECK(vkCreateDescriptorPool(B.device, &pool_info, NULL, &ov.pool)))
+			goto fail;
+		for (index = 0; index < HOST_VK_FRAMES; index++)
+			layouts[index] = ov.set_layout;
+		{
+			VkDescriptorSetAllocateInfo alloc = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO };
+
+			alloc.descriptorPool = ov.pool;
+			alloc.descriptorSetCount = HOST_VK_FRAMES;
+			alloc.pSetLayouts = layouts;
+			if (!HOST_VK_CHECK(vkAllocateDescriptorSets(B.device, &alloc, ov.sets)))
+				goto fail;
+		}
+	}
+	ov.init_ok = 1;
+	return 1;
+fail:
+	ov.failed = 1;
+	host_logf(HOST_LOG_ERROR, "vk: the overlay's resources could not be made; the overlay is not drawn");
+	return 0;
+}
+
+void host_vk_overlay_command(const struct vk_command_overlay *command)
+{
+	VkBuffer buffer;
+	VkDeviceSize offset;
+	uint32_t bytes;
+
+	ov.pending = 0;
+	if (!command->vertex_count || command->vertex_bytes != OVERLAY_VERTEX_BYTES)
+		return;
+	bytes = command->vertex_count * command->vertex_bytes;
+	if (!host_vk_data_find(command->vertices.id, command->vertices.offset, bytes, &buffer, &offset))
+		return;
+	ov.vertex_buffer = buffer;
+	ov.vertex_offset = offset;
+	ov.vertex_count = command->vertex_count;
+	memcpy(ov.textures, command->textures, sizeof(ov.textures));
+	ov.window_width = command->window_width;
+	ov.window_height = command->window_height;
+	ov.icon_count = command->icon_count;
+	memcpy(ov.cutouts, command->cutouts, sizeof(ov.cutouts));
+	memcpy(ov.output_encoding, command->output_encoding, sizeof(ov.output_encoding));
+	ov.pending = 1;
+}
+
+void host_vk_overlay_clear(void)
+{
+	ov.pending = 0;
+}
+
+static void overlay_draw(VkCommandBuffer command, uint32_t image_index, VkImageLayout *layout)
+{
+	struct host_vk_image *images[4];
+	const uint32_t ids[4] = { ov.textures[0], ov.textures[1], ov.textures[2], ov.textures[4] };
+	VkDescriptorImageInfo image_infos[4];
+	VkWriteDescriptorSet writes[4];
+	VkDescriptorSet set;
+	VkRenderingAttachmentInfo attachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
+	VkRenderingInfo rendering = { VK_STRUCTURE_TYPE_RENDERING_INFO };
+	VkViewport viewport;
+	VkRect2D scissor;
+	struct overlay_push push;
+	VkImageMemoryBarrier barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+	int index;
+
+	if (!ov.pending || !ov.vertex_count || !B.chain.handle || image_index >= B.chain.count || !B.chain.views[image_index])
+		return;
+	if (!overlay_init())
+		return;
+	if (!ov.pipeline || ov.format != B.chain.format)
+	{
+		if (!overlay_pipeline_make(B.chain.format))
+		{
+			ov.failed = 1;
+			host_logf(HOST_LOG_ERROR, "vk: the overlay's pipeline could not be made; the overlay is not drawn");
+			return;
+		}
+	}
+	for (index = 0; index < 4; index++)
+	{
+		images[index] = host_vk_image_get(ids[index]);
+		if (!images[index] || !images[index]->view || images[index]->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+			return;
+	}
+	if (*layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+	{
+		barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+		barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+		barrier.oldLayout = *layout;
+		barrier.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+		barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		barrier.image = B.chain.images[image_index];
+		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		barrier.subresourceRange.levelCount = 1;
+		barrier.subresourceRange.layerCount = 1;
+		vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL,
+			0, NULL, 1, &barrier);
+		*layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	}
+	set = ov.sets[B.frame];
+	memset(writes, 0, sizeof(writes));
+	for (index = 0; index < 4; index++)
+	{
+		image_infos[index].sampler = ov.sampler;
+		image_infos[index].imageView = images[index]->view;
+		image_infos[index].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		writes[index].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		writes[index].dstSet = set;
+		writes[index].dstBinding = (uint32_t)index;
+		writes[index].descriptorCount = 1;
+		writes[index].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		writes[index].pImageInfo = &image_infos[index];
+	}
+	vkUpdateDescriptorSets(B.device, 4, writes, 0, NULL);
+	attachment.imageView = B.chain.views[image_index];
+	attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+	attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+	attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+	rendering.renderArea.offset.x = 0;
+	rendering.renderArea.offset.y = 0;
+	rendering.renderArea.extent = B.chain.extent;
+	rendering.layerCount = 1;
+	rendering.colorAttachmentCount = 1;
+	rendering.pColorAttachments = &attachment;
+	host_vk_cmd_begin_rendering(command, &rendering);
+	vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_GRAPHICS, ov.pipeline);
+	vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_GRAPHICS, ov.layout, 0, 1, &set, 0, NULL);
+	memset(&push, 0, sizeof(push));
+	memcpy(push.cutouts, ov.cutouts, sizeof(push.cutouts));
+	memcpy(push.output_encoding, ov.output_encoding, sizeof(push.output_encoding));
+	push.scale[0] = 2.0f / ov.window_width;
+	push.scale[1] = 2.0f / ov.window_height;
+	push.icon_count = ov.icon_count;
+	vkCmdPushConstants(command, ov.layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+		sizeof(push), &push);
+	viewport.x = 0.0f;
+	viewport.y = 0.0f;
+	viewport.width = (float)B.chain.extent.width;
+	viewport.height = (float)B.chain.extent.height;
+	viewport.minDepth = 0.0f;
+	viewport.maxDepth = 1.0f;
+	vkCmdSetViewport(command, 0, 1, &viewport);
+	scissor.offset.x = 0;
+	scissor.offset.y = 0;
+	scissor.extent = B.chain.extent;
+	vkCmdSetScissor(command, 0, 1, &scissor);
+	vkCmdBindVertexBuffers(command, 0, 1, &ov.vertex_buffer, &ov.vertex_offset);
+	vkCmdDraw(command, ov.vertex_count, 1, 0, 0);
+	host_vk_cmd_end_rendering(command);
 }
 
 /* ---------- presenting */
@@ -678,17 +1128,20 @@ uint32_t host_vk_present_record(VkCommandBuffer command, struct host_vk_target *
 			vkCmdClearAttachments(command, 1, &clear, 1, &rect);
 		}
 		host_vk_cmd_end_rendering(command);
-		barrier.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	}
-	else
 	{
-		barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+		VkImageLayout layout = host_vk_present_marker && width > 0 && height > 0 && B.chain.views[index] ?
+			VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+
+		if (width > 0 && height > 0 && !present_blank)
+			overlay_draw(command, index, &layout);
+		barrier.oldLayout = layout;
+		barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+		barrier.dstAccessMask = 0;
+		barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+		vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL,
+			0, NULL, 1, &barrier);
 	}
-	barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-	barrier.dstAccessMask = 0;
-	barrier.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-	vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL,
-		1, &barrier);
 	return index;
 }
 

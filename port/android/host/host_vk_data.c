@@ -329,6 +329,63 @@ int host_vk_data_command(const struct vk_command_data *command, uint32_t size)
 	return 1;
 }
 
+/* diagnostics (host_vk_draw.c's hang bisect): the CPU bytes of a mirror's range, for the log; NULL if the id is
+not a mirror or the range is not inside it */
+const void *host_vk_mirror_data(uint32_t id, uint32_t offset, uint32_t size, uint32_t *available)
+{
+	if (id & VK_DATA_MIRROR)
+	{
+		uint32_t mirror_id = id & ~VK_DATA_MIRROR;
+		const struct mirror_entry *mirror = mirror_id && mirror_id <= mirrors.count ?
+			&mirrors.entries[mirror_id - 1] : NULL;
+
+		if (!mirror || !mirror->mapped)
+			return NULL;
+		if (available)
+			*available = mirror->size > offset ? (uint32_t)(mirror->size - offset) : 0;
+		if ((uint64_t)offset + size > mirror->size)
+			return NULL;
+		return mirror->mapped + offset;
+	}
+	return NULL;
+}
+
+/* diagnostics (host_vk_draw.c's scan): the CPU bytes of any data id - a mirror's range or a frame-ring entry -
+ * with how much of it was actually uploaded. NULL if the id is unknown, not placed, or the range is outside it. */
+const void *host_vk_data_pointer(uint32_t id, uint32_t offset, uint32_t size, uint32_t *available,
+                                 uint32_t *received)
+{
+	if (id & VK_DATA_MIRROR)
+	{
+		uint32_t mirror_id = id & ~VK_DATA_MIRROR;
+		const struct mirror_entry *mirror = mirror_id && mirror_id <= mirrors.count ?
+			&mirrors.entries[mirror_id - 1] : NULL;
+
+		if (!mirror || !mirror->mapped)
+			return NULL;
+		if (available)
+			*available = mirror->size > offset ? (uint32_t)(mirror->size - offset) : 0;
+		if (received)
+			*received = (uint32_t)mirror->size;
+		if ((uint64_t)offset + size > mirror->size)
+			return NULL;
+		return mirror->mapped + offset;
+	}
+	{
+		const struct entry *entry = id >= 1 && id <= table.count ? &table.entries[id - 1] : NULL;
+
+		if (!entry || !entry->mapped)
+			return NULL;
+		if (available)
+			*available = entry->total > offset ? entry->total - offset : 0;
+		if (received)
+			*received = entry->received;
+		if ((uint64_t)offset + size > entry->total)
+			return NULL;
+		return entry->mapped + offset;
+	}
+}
+
 int host_vk_data_find(uint32_t id, uint32_t offset, uint32_t size, VkBuffer *buffer, VkDeviceSize *buffer_offset)
 {
 	static int said;

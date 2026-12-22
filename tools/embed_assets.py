@@ -39,6 +39,10 @@ from typing import Any, List, Optional
 ROOT = Path(__file__).resolve().parent.parent
 HUD_ASSETS = Path("port/assets/hud")
 LAYOUT = HUD_ASSETS / "layout.json"
+# the PS4's controller button glyphs (tools/ps4_button_assets.py): only in
+# the PS4 build (HALO_PS4), standing in for map bitmaps through hud_hires.c
+PS4_BUTTON_ASSETS = HUD_ASSETS / "ps4_buttons"
+PS4_BUTTON_LIST = PS4_BUTTON_ASSETS / "layout.json"
 # the MCC maps' stock sheets (tools/hud_assets.py mcc-layout): only in the
 # builds that play MCC maps (HALO_MCC)
 MCC_HUD_ASSETS = HUD_ASSETS / "mcc"
@@ -135,7 +139,8 @@ def textures() -> List[tuple]:
     cyborg one)."""
     result = []
     for folder, listing, title in ((HUD_ASSETS, LAYOUT, 0), (TITLE_ASSETS, TITLE_LIST, 1),
-                                   (TITLE_CYBORG_ASSETS, TITLE_CYBORG_LIST, 2), (MCC_HUD_ASSETS, MCC_LAYOUT, 0)):
+                                   (TITLE_CYBORG_ASSETS, TITLE_CYBORG_LIST, 2), (MCC_HUD_ASSETS, MCC_LAYOUT, 0),
+                                   (PS4_BUTTON_ASSETS, PS4_BUTTON_LIST, 0)):
         if (ROOT / listing).is_file():
             result += [(folder, asset, title) for asset in json.loads((ROOT / listing).read_text())["assets"]]
     return result
@@ -183,7 +188,8 @@ def smaa_files() -> List[tuple]:
 
 def hud_asset_inputs() -> List[Path]:
     """The files the generated source is made from."""
-    inputs = [listing for listing in (LAYOUT, MCC_LAYOUT, TITLE_LIST, TITLE_CYBORG_LIST, FONT_LIST, MENU_LIST)
+    inputs = [listing for listing in (LAYOUT, MCC_LAYOUT, TITLE_LIST, TITLE_CYBORG_LIST, FONT_LIST, MENU_LIST,
+                                      PS4_BUTTON_LIST)
               if (ROOT / listing).is_file()]
     return [*inputs, *(folder / f"{asset['name']}.png" for folder, asset, _ in textures()),
             *(FONT_ASSETS / name for name in font_files()), *(MENU_ASSETS / name for name in menu_files()),
@@ -197,7 +203,8 @@ def hud_configure_inputs() -> List[Path]:
     folders, for files added or removed), not each file, which a change of a
     list may rename or remove."""
     inputs = []
-    for folder, listing in ((HUD_ASSETS, LAYOUT), (MCC_HUD_ASSETS, MCC_LAYOUT), (TITLE_ASSETS, TITLE_LIST),
+    for folder, listing in ((HUD_ASSETS, LAYOUT), (PS4_BUTTON_ASSETS, PS4_BUTTON_LIST),
+                            (MCC_HUD_ASSETS, MCC_LAYOUT), (TITLE_ASSETS, TITLE_LIST),
                             (TITLE_CYBORG_ASSETS, TITLE_CYBORG_LIST),
                             (FONT_ASSETS, FONT_LIST),
                             (MENU_ASSETS, MENU_LIST)):
@@ -414,7 +421,11 @@ def main() -> None:
         "",
     ]
     table = []
-    for index, (folder, asset, title) in enumerate(textures() if hud else []):
+    all_textures = textures() if hud else []
+    # (a PS4 button asset replaces the desktop's sheet for the same map
+    # bitmap: on PS4 only the PS4 sheet is in the table)
+    ps4_overrides = {(asset["tag"], asset["bitmap"]) for _, asset, _ in all_textures if asset.get("ps4")}
+    for index, (folder, asset, title) in enumerate(all_textures):
         name = f"{asset['name']}.png"
         data = (ROOT / folder / name).read_bytes()
         width, height = png_size(data, name)
@@ -422,9 +433,17 @@ def main() -> None:
         if (width, height) != (asset["width"] * scale, asset["height"] * scale):
             sys.exit(f"{name}: {width}x{height}, not {scale}x its bitmap's {asset['width']}x{asset['height']}")
         # (the cyborg titles only with HALO_TITLE_CHOICE, the MCC sheets
-        # only with HALO_MCC)
+        # only with HALO_MCC, the PS4's buttons only with HALO_PS4; the
+        # desktop sheets those stand in for are left out on PS4)
         mcc = int(folder == MCC_HUD_ASSETS)
-        choice = ["#ifdef HALO_TITLE_CHOICE"] if title == 2 else ["#if HALO_MCC"] if mcc else []
+        if asset.get("ps4"):
+            choice = ["#ifdef HALO_PS4"]
+        elif (asset["tag"], asset["bitmap"]) in ps4_overrides:
+            choice = ["#ifndef HALO_PS4"]
+        elif title == 2:
+            choice = ["#ifdef HALO_TITLE_CHOICE"]
+        else:
+            choice = ["#if HALO_MCC"] if mcc else []
         lines.extend(choice)
         lines.append(f"static const unsigned int asset{index}[] = {{")
         lines.extend(words(data))

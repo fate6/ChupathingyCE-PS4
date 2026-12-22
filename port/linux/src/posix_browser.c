@@ -20,6 +20,9 @@ platform.
 
 #include "browser_http.h"
 #include "http_url_rules.h"
+#ifdef HALO_PS4
+#include "../../console/https/console_https_trust.h"
+#endif
 
 #include "mbedtls/error.h"
 #include "mbedtls/net_sockets.h"
@@ -154,6 +157,22 @@ static void load_certificates(void)
 			return;
 		}
 	}
+#ifdef HALO_PS4
+	/* (the console's filesystem has no system bundle: the roots the port's
+	console HTTPS client trusts, port/console/https/console_https_roots.c) */
+	for (index = 0; index < (size_t)console_https_root_count; index++)
+	{
+		if (mbedtls_x509_crt_parse_der(&certificates, console_https_roots[index].der,
+			console_https_roots[index].size) == 0)
+		{
+			certificates_loaded = 1;
+		}
+	}
+	if (certificates_loaded)
+	{
+		return;
+	}
+#endif
 #endif
 }
 

@@ -272,18 +272,48 @@ static unsigned int from_files_texture(long asset, unsigned long *levels)
 }
 #endif
 
+#ifdef HALO_PS4
+/* the PS4's controller button glyphs stand in for the maps' Xbox button
+pictures whatever display.high_res_hud says: they are the console's
+controller, not a high-resolution extra */
+static int hud_hires_ps4_button(long asset)
+{
+	static const char *const tags[] =
+	{
+		"ui\\hud\\bitmaps\\combined\\hud_msg_icons",
+		"ui\\hud\\bitmaps\\hud_msg_icons_sm",
+		"ui\\shell\\bitmaps\\a_butn",
+		"ui\\shell\\bitmaps\\b_butn",
+		"ui\\shell\\bitmaps\\x_butn",
+		"ui\\shell\\bitmaps\\y_butn",
+		"ui\\shell\\bitmaps\\a_butn_sm",
+		"ui\\shell\\bitmaps\\b_butn_sm",
+	};
+	long index;
+
+	for (index = 0; index < (long)(sizeof(tags) / sizeof(tags[0])); index++)
+	{
+		if (!strcmp(hud_hires_embedded[asset].tag, tags[index]))
+			return 1;
+	}
+	return 0;
+}
+#endif
+
 long hud_hires_override_find(unsigned long address, unsigned long width, unsigned long height,
 	unsigned long level0_size)
 {
 	long asset;
 
 	settings_read();
-	if (!hud_enabled && !titles_enabled)
-		return -1;
 	asset = hud_hires_asset_at(address, (long)width, (long)height);
 	if (asset < 0 || asset >= hud_hires_asset_count())
 		return -1;
+#ifdef HALO_PS4
+	if (!(hud_hires_embedded[asset].title ? titles_enabled : (hud_enabled || hud_hires_ps4_button(asset))))
+#else
 	if (!(hud_hires_embedded[asset].title ? titles_enabled : hud_enabled))
+#endif
 		return -1;
 	/* (display.title_font's set) */
 	if (hud_hires_embedded[asset].title == 1 && hud_hires_title_font_cyborg())

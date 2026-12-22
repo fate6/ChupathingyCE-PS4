@@ -132,6 +132,11 @@ static unsigned long placeholder_data, placeholder_width, placeholder_height;
 static GLuint atlas_texture;
 /* whether the texture holds the fields (made again when the kind changes) */
 static int atlas_texture_fields;
+/* a number that changes whenever the atlas's texels may have: a glyph
+rasterized or placed, the atlas emptied. The Vulkan backend's texture stage
+cache keeps it (d3d8_vk.inl), so a draw whose texture state was kept is made
+again after a glyph is added, and its new rows uploaded */
+static unsigned long atlas_serial;
 
 /* tag names compared as the game does, ignoring case (and without the POSIX
 strcasecmp, which the Windows build has not) */
@@ -198,6 +203,7 @@ static void atlas_reset(float scale)
 	pack_x = pack_y = pack_row_height = 0;
 	dirty_top = 0;
 	dirty_bottom = ATLAS_SIZE;
+	atlas_serial++;
 }
 
 int text_hires_font_file(int large, char *path, unsigned long size)
@@ -561,6 +567,7 @@ static void fields_reset(void)
 	fields.pack_x = fields.pack_y = fields.pack_row_height = 0;
 	dirty_top = 0;
 	dirty_bottom = FIELDS_HEIGHT;
+	atlas_serial++;
 }
 
 /* a glyph's field made: its outline (in units of the file, y up, as
@@ -691,6 +698,7 @@ static struct field *field_place(const unsigned char *data, int index, const uns
 		dirty_top = field->y;
 	if (field->y + height > dirty_bottom)
 		dirty_bottom = field->y + height;
+	atlas_serial++;
 	fields.pack_x += width + 1;
 	if (height > fields.pack_row_height)
 		fields.pack_row_height = height;
@@ -1223,6 +1231,7 @@ int text_hires_glyph(long font, unsigned long code, struct text_hires_glyph *gly
 			if (height + 2 * ATLAS_PADDING > pack_row_height)
 				pack_row_height = height + 2 * ATLAS_PADDING;
 		}
+		atlas_serial++;
 	}
 	if (!glyphs[slot].width || !glyphs[slot].height)
 		return 0;
@@ -1249,6 +1258,13 @@ void text_hires_register_atlas(const unsigned long *texture, unsigned long width
 int text_hires_atlas_fields(void)
 {
 	return fields_wanted();
+}
+
+/* a number that changes when the atlas gains a glyph or is emptied: the
+Vulkan texture stage cache's key (d3d8_vk.inl) */
+unsigned long text_hires_atlas_serial(void)
+{
+	return atlas_serial;
 }
 
 /* the rows [top, top + rows) of the texture written, RGBA */

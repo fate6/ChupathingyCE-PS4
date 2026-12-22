@@ -12,6 +12,7 @@
 #include "../port/ps4_vk_wsi.h"
 
 extern "C" void host_log(int priority, const char* text);  // port/ps4/host/host_main.c (the checkout)
+extern "C" int sceKernelIsNeoMode(void);  // libkernel: 1 on a PS4 Pro
 
 void opence::ps4::wsi_log(const char* line) {
     host_log(4, line);
@@ -35,8 +36,9 @@ extern "C" void _ZTH23_mesa_glapi_tls_Context() {}
 namespace {
 
 // The port's switches, the convention the other ports share: /data/OpenCE/env.txt, one KEY=VALUE per
-// line, '#' comments, CRLF tolerated. Read before Mesa starts, because Mesa reads its settings - and
-// the GPU identity it models (PS4_RASTER) - from the environment then, and caches them.
+// line, '#' comments, CRLF tolerated. Read before Mesa starts, because Mesa reads its settings from
+// the environment then, and caches them. The GPU identity follows the console: a PS4 Pro selects
+// the canonical Neo model automatically unless env.txt overrides PS4_RASTER.
 void apply_env_file(const char* path) {
     FILE* f = fopen(path, "r");
     if (!f) return;
@@ -64,6 +66,12 @@ void apply_env_file(const char* path) {
 __attribute__((constructor(103))) void mesa_settings() {
     mkdir("/data/OpenCE", 0777);
     apply_env_file("/data/OpenCE/env.txt");
+    if (!getenv("PS4_RASTER")) {
+        if (sceKernelIsNeoMode() == 1) {
+            setenv("PS4_RASTER", "9", 1);
+            host_log(4, "radv: PS4 Pro detected, PS4_RASTER=9 (Neo model)");
+        }
+    }
     // the GPU code of every shader (RADV's) and Zink's pipelines, kept between runs: on this CPU a shader takes the
     // driver a good part of a second
     mkdir("/data/OpenCE", 0777);

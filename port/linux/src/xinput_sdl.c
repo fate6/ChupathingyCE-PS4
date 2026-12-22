@@ -3133,6 +3133,12 @@ DWORD WINAPI XInputGetState(HANDLE device, PXINPUT_STATE state)
 	test_virtual_pads_update();
 #endif
 	platform_pump_events();
+	/* the console's own text entry dialog (the PS4's keyboard) is up: the
+	pad drives it, not the game; once it has closed the game stays without
+	input until the pad is let go of, so the button that closed it does not
+	press a menu item behind it (platform_text_dialog_active) */
+	if (platform_text_dialog_active())
+		return ERROR_SUCCESS;
 #ifdef HALO_PORT_GYRO_SDL
 	/* (gyro aim's sensors off as soon as it is turned off) */
 	if (port == 0)

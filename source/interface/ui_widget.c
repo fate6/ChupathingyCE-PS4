@@ -790,6 +790,7 @@ boolean ui_widget_online_games_list(struct widget_instance *widget);
 boolean ui_widget_map_browser_item(struct widget_instance *widget);
 #endif
 #endif
+#include "halo_ps4_buttons.h" /* port: PS4 face-button colours */
 
 /* ---------- constants */
 
@@ -5934,20 +5935,28 @@ void draw_string_and_hack_in_icons(
 				icon_color.red *= text_color.alpha;
 				icon_color.green *= text_color.alpha;
 				icon_color.blue *= text_color.alpha;
-#ifdef HALO_GAME_BROWSER
 				{
-					short before = cursor_bounds.x0;
+					pixel32 icon_pixel = (real_argb_color_to_pixel32(&icon_color) & 0x00ffffff) | alpha;
+#ifdef HALO_PS4
+					/* (the PS4's white face-button glyphs in PlayStation colours) */
+					if (icon_index >= 0 && icon_index < 4)
+						icon_pixel = (icon_pixel & 0xFF000000u) | halo_ps4_face_button_color(icon_index);
 #endif
-				render_state_bitmap(
-					bounds,
-					&cursor_bounds,
-					(real_argb_color_to_pixel32(&icon_color) & 0x00ffffff) | alpha,
-					icon);
 #ifdef HALO_GAME_BROWSER
-					if (measured_cap)
-						draw_string_key_caps_wider = (short)(draw_string_key_caps_wider - (cursor_bounds.x0 - before));
-				}
+					{
+						short before = cursor_bounds.x0;
 #endif
+					render_state_bitmap(
+						bounds,
+						&cursor_bounds,
+						icon_pixel,
+						icon);
+#ifdef HALO_GAME_BROWSER
+						if (measured_cap)
+							draw_string_key_caps_wider = (short)(draw_string_key_caps_wider - (cursor_bounds.x0 - before));
+					}
+#endif
+				}
 				bounds->x0++;
 				icon->flags = saved_flags;
 				icon->width_offset = saved_width_offset;

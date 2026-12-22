@@ -2374,6 +2374,18 @@ boolean network_game_client_initiate_join_game(
 	/* (network_game_client_join_address sets it again for its own) */
 	network_game_client_joining_by_address = FALSE;
 #endif
+	/* (port: the host's advertised network version is needed by every build that
+	joins a host of another version, not only the game-list builds: a PS4
+	System Link client's game settings record follows it, v42+ being 13,200
+	bytes where this build's own is 13,120) */
+	{
+		long advertised_index = game - client->available_games;
+
+		network_game_client_joined_version = advertised_index >= 0 && advertised_index < MAXIMUM_NETWORK_ADVERTISED_GAMES ?
+			network_game_client_advertised_versions[advertised_index].version : 0xFFFF;
+		if (network_game_client_joined_version == 0xFFFF && global_network_game_server_get())
+			network_game_client_joined_version = (unsigned int)delta_legacy_announce();
+	}
 #if defined(HALO_GAME_BROWSER) || defined(HALO_CONSOLE_DELTA)
 	{
 		long advertised_index = game - client->available_games;

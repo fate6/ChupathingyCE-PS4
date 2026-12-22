@@ -74,9 +74,13 @@ only */
 
 /* the high-res text and HUD (port/linux/src/text_hires.c,
 port/linux/game/hud_hires_tags.c): a console draws the maps' own fonts and
-bitmaps, as retail, without the atlas's texture memory */
+bitmaps, as retail, without the atlas's texture memory. The PS4 4K build turns
+it back on (the assets are already embedded; at 2160p the maps' HUD is
+visibly soft). */
 #ifndef HALO_CONSOLE_NO_HIRES
+#if !defined(HALO_PS4)
 #define HALO_CONSOLE_NO_HIRES
+#endif
 #endif
 
 /* the high-res text's glyphs as distance fields (text_hires.c), which the

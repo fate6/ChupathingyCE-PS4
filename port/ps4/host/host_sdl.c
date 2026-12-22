@@ -21,6 +21,7 @@ written in SDL3's layout, which both ABIs share for those without pointers.
 #include <orbis/AudioOut.h>
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
+#include <orbis/VideoOut.h>
 
 #include <errno.h>
 #include <pthread.h>
@@ -122,18 +123,80 @@ static int gl_major = 3, gl_minor = 0, gl_depth = 24, gl_stencil = 8, gl_debug;
 static struct ps4gl_window *gl_window;
 static struct ps4gl_context *gl_context;
 
+int sceKernelIsNeoMode(void);
+
+static int screen_width, screen_height;
+
+static void host_screen_size(void)
+{
+	int width = 0, height = 0;
+	const char *wanted_width, *wanted_height;
+	int neo = sceKernelIsNeoMode() == 1;
+	uint32_t video_width = 0, video_height = 0;
+	int handle;
+
+	if (screen_width > 0)
+		return;
+	/* The SDK samples size their targets from VideoOut's current signal resolution:
+	 * 4K only when it is above 1080p on a PS4 Pro, otherwise 1080p. */
+	handle = sceVideoOutOpen(ORBIS_VIDEO_USER_MAIN, ORBIS_VIDEO_OUT_BUS_MAIN, 0, NULL);
+	if (handle >= 0) {
+		OrbisVideoOutResolutionStatus status;
+
+		memset(&status, 0, sizeof(status));
+		if (sceVideoOutGetResolutionStatus(handle, &status) == 0) {
+			video_width = status.width;
+			video_height = status.height;
+		}
+		sceVideoOutClose(handle);
+	}
+	wanted_width = getenv("OPENCE_SCREEN_WIDTH");
+	wanted_height = getenv("OPENCE_SCREEN_HEIGHT");
+	if (wanted_width && atoi(wanted_width) >= 640)
+		width = atoi(wanted_width);
+	if (wanted_height && atoi(wanted_height) >= 480)
+		height = atoi(wanted_height);
+	if (width <= 0 && height > 0)
+		width = (height * 16 + 8) / 9;
+	if (height <= 0 && width > 0)
+		height = (width * 9 + 8) / 16;
+	if (width <= 0 || height <= 0) {
+		int is_4k = neo && (video_width > 1920 || video_height > 1080);
+		width = is_4k ? 3840 : 1920;
+		height = is_4k ? 2160 : 1080;
+	}
+	width = width < 640 ? 640 : width & ~1;
+	height = height < 480 ? 480 : height & ~1;
+	screen_width = width;
+	screen_height = height;
+	host_logf(HOST_LOG_INFO, "screen mode: %dx%d (video out %ux%u, %s)", width, height, video_width, video_height,
+		(wanted_width || wanted_height) ? "override" : (neo && (video_width > 1920 || video_height > 1080) ? "PS4 Pro 4K" : "1080p"));
+}
+
+int host_screen_width(void)
+{
+	host_screen_size();
+	return screen_width;
+}
+
+int host_screen_height(void)
+{
+	host_screen_size();
+	return screen_height;
+}
+
 uint32_t host_sdl_create_window(const char *title, int width, int height, long long flags)
 {
 	host_logf(HOST_LOG_INFO, "window \"%s\" asked for %dx%d (flags %llx): the screen is %dx%d", title ? title : "",
-		width, height, (unsigned long long)flags, HOST_SCREEN_WIDTH, HOST_SCREEN_HEIGHT);
+		width, height, (unsigned long long)flags, host_screen_width(), host_screen_height());
 	return 1;
 }
 
 void host_sdl_window_size_in_pixels(uint32_t window, int *width, int *height)
 {
 	(void)window;
-	*width = HOST_SCREEN_WIDTH;
-	*height = HOST_SCREEN_HEIGHT;
+	*width = host_screen_width();
+	*height = host_screen_height();
 }
 
 int host_sdl_set_relative_mouse(uint32_t window, int enabled)
@@ -170,7 +233,7 @@ uint32_t host_sdl_gl_create_context(uint32_t window)
 		return 0;
 	}
 	if (!gl_window)
-		gl_window = ps4gl_create_window(HOST_SCREEN_WIDTH, HOST_SCREEN_HEIGHT, gl_depth, gl_stencil);
+		gl_window = ps4gl_create_window(host_screen_width(), host_screen_height(), gl_depth, gl_stencil);
 	if (gl_window)
 		gl_context = ps4gl_create_context(gl_window, 1, gl_major, gl_minor, gl_debug);
 	if (!gl_context)
@@ -467,6 +530,21 @@ void host_sdl_frame(void)
 			pads[slot].rumble_until = 0;
 		}
 	}
+}
+
+/* whether a button is held on any signed-in pad (host_ime.c) */
+int host_sdl_pad_any_button(void)
+{
+	int slot;
+
+	pads_update(0);
+	for (slot = 0; slot < PAD_COUNT; slot++)
+	{
+		if (pads[slot].handle >= 0 && scePadReadState(pads[slot].handle, &pads[slot].state) == 0 &&
+			pads[slot].state.buttons != 0)
+			return 1;
+	}
+	return 0;
 }
 
 int host_sdl_get_gamepads(uint32_t *ids, int capacity)

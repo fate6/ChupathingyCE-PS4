@@ -91,6 +91,39 @@ void platform_text_field(int typing)
 	(void)typing;
 }
 
+/* (no console's text entry dialog on the server) */
+int platform_text_dialog_available(void)
+{
+	return 0;
+}
+
+int platform_text_dialog_open(const char *title, const char *placeholder, const char *text, int maximum,
+	int masked)
+{
+	(void)title;
+	(void)placeholder;
+	(void)text;
+	(void)maximum;
+	(void)masked;
+	return -1;
+}
+
+int platform_text_dialog_poll(char *text, int size)
+{
+	(void)text;
+	(void)size;
+	return 0;
+}
+
+void platform_text_dialog_cancel(void)
+{
+}
+
+int platform_text_dialog_active(void)
+{
+	return 0;
+}
+
 /* (no gamepad of a player's: the menus' screens never open here) */
 int platform_gamepad_count(void)
 {

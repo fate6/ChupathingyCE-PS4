@@ -148,7 +148,6 @@
   "ce/shell/main_menu/campaign_select/item_new_campaign__1.png",
   "ce/shell/main_menu/difficulty_select/header_choose_difficulty__0.png",
   "ce/shell/main_menu/gametype_select/header_select_gametype__0.png",
-  "svg/shell/main_menu/halo_logo.png",
   "ce/shell/main_menu/halo_logo__0_3x.png",
   "ce/shell/main_menu/menu_load_campaign__0.png",
   "ce/shell/main_menu/menu_load_campaign__1.png",
@@ -231,11 +230,16 @@
   "chupathingy/main_menu/menu_delta__1.png",
   "chupathingy/profiles.xml",
   "chupathingy/prompts.xml",
+  "chupathingy/prompts/ps4/a_butn.png",
+  "chupathingy/prompts/ps4/b_butn.png",
+  "chupathingy/prompts/ps4/x_butn.png",
+  "chupathingy/prompts/ps4/y_butn.png",
   "chupathingy/quit.xml",
   "chupathingy/settings.xml",
   "chupathingy/settings/list_item_bkd_bottom__0.png",
   "chupathingy/settings/list_item_bkd_bottom__1.png",
   "chupathingy/settings_pages.xml",
-  "chupathingy/setup_entry.xml"
+  "chupathingy/setup_entry.xml",
+  "svg/shell/main_menu/halo_logo.png"
  ]
 }

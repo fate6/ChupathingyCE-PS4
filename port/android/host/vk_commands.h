@@ -39,6 +39,7 @@ enum
 	VK_COMMAND_COMPOSITE,
 	VK_COMMAND_VISIBILITY_BEGIN,
 	VK_COMMAND_VISIBILITY_END,
+	VK_COMMAND_OVERLAY,
 };
 
 /* a surface's kind, as the host makes its image */
@@ -318,6 +319,8 @@ enum
 	VK_IMAGE_FORMAT_BC1, /* BC1 to BC3 as the Xbox keeps them */
 	VK_IMAGE_FORMAT_BC2,
 	VK_IMAGE_FORMAT_BC3,
+	VK_IMAGE_FORMAT_RGBA, /* 8 bits a channel, R8G8B8A8_UNORM: the overlay's icons and pictures */
+	VK_IMAGE_FORMAT_R8, /* one channel, R8_UNORM: the overlay's glyph atlas */
 };
 
 /* makes image id (the same description again keeps the image it has; another replaces it), its texels undefined until the
@@ -344,6 +347,21 @@ struct vk_command_texture_free
 {
 	struct vk_command_header header;
 	uint32_t id;
+};
+
+/* the overlay (ui_overlay.c): its quads over the picture at PRESENT, as
+xgpu_bgfx_overlay_draw's. vertices are ui_overlay.c's struct vertex (vertex_bytes each) in the
+frame's data; textures: atlas, icons, picture, plasma, medals (by image id) */
+#define VK_OVERLAY_TEXTURES 5
+struct vk_command_overlay
+{
+	struct vk_command_header header;
+	struct vk_data_ref vertices;
+	uint32_t vertex_count, vertex_bytes;
+	uint32_t textures[VK_OVERLAY_TEXTURES];
+	float window_width, window_height, icon_count;
+	float cutouts[4][4];
+	float output_encoding[4];
 };
 
 #endif

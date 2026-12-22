@@ -191,6 +191,17 @@ void platform_mouse_capture(BOOL capture);
 elsewhere; on Android this is where finger events reach touch_input.c, which
 is why that module's state is only touched from the main thread */
 void platform_pump_events(void);
+/* the console's own text entry dialog (the PS4's IME dialog; 0 where the
+platform has none): a menu text field opens it with the field's text and
+asks its state every frame: 0 while it runs, 1 when the player finished
+(text holds the text), 2 when they cancelled; active is nonzero while it is
+up (and just after, until the pad is let go of) */
+int platform_text_dialog_available(void);
+int platform_text_dialog_open(const char *title, const char *placeholder, const char *text, int maximum,
+	int masked);
+int platform_text_dialog_poll(char *text, int size);
+void platform_text_dialog_cancel(void);
+int platform_text_dialog_active(void);
 void platform_show_message(const char *title, const char *message);
 /* after a bgfx start that did not get going (failed_name, its backend's
 word), or while one is left out since an earlier start (earlier): asks

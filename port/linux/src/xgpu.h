@@ -402,6 +402,16 @@ void xgpu_vulkan_picture_blank(void);
 /* the port's loading screen's picture (RGBA texels, top row first): shown as the
 frame, letterboxed to its shape (d3d8_vk.inl) */
 void xgpu_vulkan_picture(const unsigned char *rgba, long width, long height);
+/* the overlay's quads (ui_overlay.c) over the window's picture at Present, as
+xgpu_bgfx_overlay_draw (output_encoding: ui_overlay_set_output's): the overlay's images
+(an R8 atlas, RGBA icons/picture/medals) are numbered vk_overlay_texture ids in the Vulkan
+backend's image table; whether the medals' atlas is the GPU's now */
+int xgpu_vulkan_overlay_draw(const void *vertices, int count, int vertex_bytes, const unsigned char *atlas, int atlas_size,
+	int dirty_top, int dirty_bottom, const unsigned char *icons, int icon_size, int icon_count,
+	const unsigned char *picture, int picture_width, int picture_height, int picture_serial,
+	const unsigned char *plasma, int plasma_width, int plasma_height, int plasma_serial, const float plasma_shift[8],
+	const float cellwall[12], const unsigned char *medals, int medals_width, int medals_height,
+	const float cutouts[4][4], int window_width, int window_height, const float output_encoding[4]);
 #endif
 #ifdef HALO_BGFX
 /* display.renderer is "bgfx": the bgfx test backend draws instead of OpenGL

@@ -365,7 +365,7 @@ void event_upload_system_sample(int *cpu_permille, int *resident_kb)
 	*resident_kb = -1;
 	/* (not in the Android app's game, which has no getrusage: the sample's
 	CPU and memory are left unknown there) */
-#if !defined(_WIN32) && !defined(HALO_ANDROID)
+#if !defined(_WIN32) && !defined(HALO_ANDROID) && !defined(HALO_PS4)
 	{
 		struct rusage usage;
 		struct timeval now;

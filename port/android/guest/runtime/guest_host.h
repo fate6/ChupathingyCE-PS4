@@ -94,6 +94,12 @@ unsigned int host_sdl_open_audio_stream(unsigned int device, const void *spec, u
 int host_sdl_put_audio_stream_data(unsigned int stream, const void *data, int length);
 int host_sdl_resume_audio_stream_device(unsigned int stream);
 
+/* ---------- the console's text entry dialog (PS4's IME dialog, port/ps4/host/host_ime.c) */
+int host_ime_dialog_open(const char *title, const char *placeholder, const char *initial, int maximum, int masked);
+int host_ime_dialog_poll(char *text, unsigned int size);
+void host_ime_dialog_cancel(void);
+int host_ime_dialog_active(void);
+
 /* ---------- OpenGL ES */
 
 /* copies glGetString(name) (or glGetStringi when index >= 0) */

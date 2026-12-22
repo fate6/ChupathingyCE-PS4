@@ -1,13 +1,10 @@
-// PS4: Vulkan window system integration on VideoOut for DXVK (ps4_vk_wsi.cpp, from SMW's).
+// The swapchain uses the host's console screen size (host_screen_width/height in host.h):
+// 1920x1080 on a base PS4, 3840x2160 on a PS4 Pro (overridable through /data/OpenCE/env.txt).
 #pragma once
 
 #include <cstdint>
 
 namespace opence::ps4 {
-
-// VideoOut's 1080p output (the system scales it for a 720p TV).
-constexpr uint32_t kScreenWidth = 1920;
-constexpr uint32_t kScreenHeight = 1080;
 
 // vkGetInstanceProcAddr of the statically linked RADV with the PS4 surface and swapchain (VK_EXT_headless_surface +
 // VK_KHR_swapchain on VideoOut) added. A PFN_vkGetInstanceProcAddr.

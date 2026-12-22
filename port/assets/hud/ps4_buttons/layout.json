@@ -1,0 +1,84 @@
+{
+ "assets": [
+  {
+   "name": "hud_msg_icons__0",
+   "tag": "ui\\hud\\bitmaps\\combined\\hud_msg_icons",
+   "bitmap": 0,
+   "width": 128,
+   "height": 128,
+   "scale": 4,
+   "crc": 1457896459,
+   "ps4": true
+  },
+  {
+   "name": "hud_msg_icons_sm__0",
+   "tag": "ui\\hud\\bitmaps\\hud_msg_icons_sm",
+   "bitmap": 0,
+   "width": 128,
+   "height": 128,
+   "scale": 4,
+   "crc": 2908635490,
+   "ps4": true
+  },
+  {
+   "name": "a_butn",
+   "tag": "ui\\shell\\bitmaps\\a_butn",
+   "bitmap": 0,
+   "width": 32,
+   "height": 32,
+   "scale": 4,
+   "crc": 1140253829,
+   "ps4": true
+  },
+  {
+   "name": "b_butn",
+   "tag": "ui\\shell\\bitmaps\\b_butn",
+   "bitmap": 0,
+   "width": 32,
+   "height": 32,
+   "scale": 4,
+   "crc": 2900806204,
+   "ps4": true
+  },
+  {
+   "name": "x_butn",
+   "tag": "ui\\shell\\bitmaps\\x_butn",
+   "bitmap": 0,
+   "width": 32,
+   "height": 32,
+   "scale": 4,
+   "crc": 2247463469,
+   "ps4": true
+  },
+  {
+   "name": "y_butn",
+   "tag": "ui\\shell\\bitmaps\\y_butn",
+   "bitmap": 0,
+   "width": 32,
+   "height": 32,
+   "scale": 4,
+   "crc": 783963872,
+   "ps4": true
+  },
+  {
+   "name": "a_butn_sm",
+   "tag": "ui\\shell\\bitmaps\\a_butn_sm",
+   "bitmap": 0,
+   "width": 32,
+   "height": 32,
+   "scale": 4,
+   "crc": 2356213272,
+   "ps4": true
+  },
+  {
+   "name": "b_butn_sm",
+   "tag": "ui\\shell\\bitmaps\\b_butn_sm",
+   "bitmap": 0,
+   "width": 32,
+   "height": 32,
+   "scale": 4,
+   "crc": 3999851658,
+   "ps4": true
+  }
+ ]
+}

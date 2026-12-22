@@ -1125,10 +1125,21 @@ def chupathingy_settings_pages() -> list:
         children = [f'<data input="{name}"/>' for name in inputs] + handlers
         for row, platform, place in rows:
             children.append(f'<child{attributes([("widget", row), ("x", 54), ("y", 73 + place * spec["spacing"]), ("platform", platform)])}/>')
+        # (the preset's three lines in the high-resolution text run past the
+        # PC help line's box into the prompt row: this page's help line sits
+        # higher, clear of the prompt bar)
+        help_widget = f"{base}/help"
+        if folder == "video_settings":
+            help_widget = f"{CHUPATHINGY}/{folder}_help"
+            lines += _widget(help_widget,
+                             [("type", "text"), ("controller", 1), ("left", 68), ("top", 336),
+                              ("width", 482), ("height", 60),
+                              ("string_list", f"{base}/help_strings"), ("font", "ui\\large_ui"),
+                              ("color", "#FFFFFFFF")], [])
         lines += _widget(f"{CHUPATHINGY}/{folder}_list",
                          [("type", "column_list"), ("width", 640), ("height", 480),
                           ("flags", "pass_unhandled_to_focused_child up_down_tabs_children"),
-                          ("description", f"{base}/help")], children)
+                          ("description", help_widget)], children)
     # (the rows, labels and help of the pages the PC version's menus have not)
     for folder, spec in CHUPATHINGY_ONLY.items():
         lines += _setting_screen(folder, spec)

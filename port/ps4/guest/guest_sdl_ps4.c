@@ -23,6 +23,7 @@ answer here.
 #include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include <SDL3/SDL.h>
 
 #include "guest_host.h"
@@ -906,6 +907,37 @@ void SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void *userdata, SDL
 	(void)default_location;
 	(void)allow_many;
 	callback(userdata, NULL, -1);
+}
+
+void SDL_ShowOpenFolderDialog(SDL_DialogFileCallback callback, void *userdata, SDL_Window *window,
+	const char *default_location, bool allow_many)
+{
+	(void)window;
+	(void)default_location;
+	(void)allow_many;
+	callback(userdata, NULL, -1);
+}
+
+/* (the launcher's and the game list's keyboard modifiers: no keyboard) */
+SDL_Keymod SDL_GetModState(void)
+{
+	return 0;
+}
+
+void SDL_UpdateGamepads(void)
+{
+}
+
+char *SDL_GetCurrentDirectory(void)
+{
+	char *buffer = malloc(4096);
+
+	if (buffer && !getcwd(buffer, 4096))
+	{
+		free(buffer);
+		buffer = NULL;
+	}
+	return buffer;
 }
 
 /* ---------- no shared libraries (vrr.c's X11, on the desktop) */

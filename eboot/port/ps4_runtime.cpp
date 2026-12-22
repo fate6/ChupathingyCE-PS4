@@ -54,6 +54,20 @@ size_t mspace_footprint(mspace msp);
 size_t mspace_max_footprint(mspace msp);
 void* memcpy(void* dst, const void* src, size_t n);
 
+// port/ps4/host/host_main.c: the host's log (HOST_DATA_ROOT/opence.log). The
+// platform layer's posix_*.c helpers (posix_browser.c: the game list) call
+// platform_log.
+void host_log(int priority, const char* text);
+__attribute__((format(printf, 1, 2))) void platform_log(const char* fmt, ...)
+{
+    char line[1024];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof(line), fmt, args);
+    va_end(args);
+    host_log(4, line);
+}
+
 // port/ps4_crashlog.cpp (weak: a program may link without it).
 __attribute__((weak)) void ps4_boot_trace(const char* stage);
 int ps4_heap_ok(void* msp);  // port/ps4_dlmalloc.c

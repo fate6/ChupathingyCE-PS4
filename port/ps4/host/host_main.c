@@ -37,6 +37,8 @@ int32_t sceSystemServiceKillApp(uint32_t appid, int32_t opt, int32_t method, int
  * over the app until it says it has a picture of its own (the Vulkan WSI does it at its first flip; the GL
  * fallback does not, so it is done here, for both) */
 int32_t sceSystemServiceHideSplashScreen(void) __asm__("sceSystemServiceHideSplashScreen");
+/* port/ps4_net.cpp: load libSceNet and initialise its pool before any socket is used */
+void ps4_net_initialize(void);
 
 /* ---------- logging and termination */
 
@@ -455,6 +457,7 @@ int main(int argc, char *argv[])
 		host_fatal("cannot reserve the game's memory below 4 GB; see " HOST_DATA_ROOT "/opence.log");
 	}
 	host_install_signal_handlers();
+	ps4_net_initialize();
 	if (host_native_thread_create(game_main, NULL, MAIN_STACK_SIZE, "game") != 0)
 		host_fatal("cannot start the game thread");
 	/* the game ends the process itself (host_exit) */

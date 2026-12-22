@@ -79,6 +79,10 @@ unsigned int text_hires_atlas_texture(unsigned long data);
 (display.high_res_text_fields), which the pixel shader decodes
 (nv2a_pixel_shader_key's text_fields), rather than rasterized glyphs */
 int text_hires_atlas_fields(void);
+/* a number that changes when the atlas gains a glyph or is emptied: the
+Vulkan texture stage cache's key (d3d8_vk.inl), so that a cached draw is
+made again and the atlas's new rows uploaded */
+unsigned long text_hires_atlas_serial(void);
 
 /* d3d8_gl.c: the display's pixels for each of the 480 lines */
 float halo_screen_pixel_scale(void);

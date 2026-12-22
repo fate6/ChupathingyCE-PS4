@@ -94,7 +94,7 @@ as a Vulkan function */
 	X(vkCmdSetBlendConstants) X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) X(vkCmdSetStencilReference) \
 	X(vkCreateSampler) X(vkDestroySampler) X(vkCmdCopyBufferToImage) X(vkCmdCopyImage) X(vkCmdResolveImage) \
 	X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
-	X(vkCmdCopyQueryPoolResults)
+	X(vkCmdCopyQueryPoolResults) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults)
 
 #define X(name) extern PFN_##name name __attribute__((visibility("hidden")));
 HOST_VK_DEVICE_FUNCTIONS(X)
@@ -292,6 +292,15 @@ struct host_vk_target *host_vk_target_get(const struct vk_surface *surface);
 /* the current frame's command buffer, open for recording */
 VkCommandBuffer host_vk_frame_command(void);
 
+/* host_vk_draw.c: the hang bisect (debug.vk_hang_bisect), a timestamp after every draw */
+struct vk_command_draw;
+int host_vk_bisect_enabled(void);
+void host_vk_bisect_frame_start(VkCommandBuffer command, unsigned slot);
+void host_vk_bisect_after_draw(VkCommandBuffer command, const struct vk_command_draw *draw, unsigned slot);
+void host_vk_bisect_command(unsigned type, unsigned size);
+void host_vk_bisect_here(VkCommandBuffer command, unsigned slot, const char *what);
+void host_vk_bisect_report(unsigned slot);
+
 /* a memory type allowed by bits with the properties wanted, else the first allowed; UINT32_MAX if none */
 uint32_t host_vk_memory_type(uint32_t bits, VkMemoryPropertyFlags preferred);
 /* the upload rings and the frame's data table (host_vk_data.c): the guest's DATA records land here */
@@ -301,6 +310,9 @@ int host_vk_data_command(const struct vk_command_data *command, uint32_t size);
 /* a command's data: the buffer and the offset in it of size bytes at offset in the data of id; 0 (said once)
 if the id or the range is not known */
 int host_vk_data_find(uint32_t id, uint32_t offset, uint32_t size, VkBuffer *buffer, VkDeviceSize *buffer_offset);
+const void *host_vk_mirror_data(uint32_t id, uint32_t offset, uint32_t size, uint32_t *available);
+const void *host_vk_data_pointer(uint32_t id, uint32_t offset, uint32_t size, uint32_t *available,
+                                 uint32_t *received);
 /* the frame's data is let go (PRESENT): its ring is reset when the frame is used again */
 void host_vk_data_frame_end(void);
 /* ring buffers alive, in all frames */
@@ -332,6 +344,10 @@ void host_vk_device_ensure_locked(void);
 /* the backend's device is made, if it can be: the services' imports need it. 1 if it is ready */
 int host_vk_backend_ensure(void);
 
+/* the overlay drawn over the picture (host_vk_present.c): capture a frame's quads (VK_COMMAND_OVERLAY),
+and forget them once the frame is presented */
+void host_vk_overlay_command(const struct vk_command_overlay *command);
+void host_vk_overlay_clear(void);
 /* host_vk_present.c */
 /* the surface and swapchain for the window as it is now; 0 if there is no window to make one on */
 int host_vk_surface_make(int quiet);

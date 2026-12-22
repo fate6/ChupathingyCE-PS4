@@ -26,10 +26,11 @@ from typing import Any, Dict, List
 from .android_build import (EXPAT_DIR, EXPAT_SOURCES, KCP_DIR, MONOCYPHER_DIR, MUSL_DIRECTORIES, MUSL_EXCLUDE,
                             MUSL_FILES, MUSL_SHA256, MUSL_THREAD_PREFIXES, MUSL_URL, MUSL_VERSION, SDL_COMMIT, SDL_TAG,
                             SDL_URL, TOML_DIR, VARIADIC_PROTOTYPE_FILES, ZLIB_DEFINES, ZLIB_DIR, ZLIB_SOURCES)
-from .linux_build import (LINUX_PROFILE, MUSL_MATH_DIR, XDK_INCLUDE, compile_launcher,
+from .linux_build import (LINUX_PROFILE, MUSL_MATH_DIR, QRCODEGEN_DIR, STB_DIR, XDK_INCLUDE, compile_launcher,
                           game_defines_and_includes, game_sources, musl_math_sources,
                           opus_cflags, opus_sources, pgo_profile, profile_use_flags, updater_defines, xdk_headers)
-from .embed_assets import hud_assets_build, hud_configure_inputs
+from .embed_assets import hud_assets_build, hud_configure_inputs, ui_fonts_build
+from .host_sources import director_sources
 from .ninja_syntax import Writer
 
 # (this tree keeps stb_vorbis beside the other third-party sources)
@@ -225,10 +226,11 @@ def generate_ps4_build(n: Writer, sln: Any) -> None:
     guest_posix_c = gen_dir / "guest_posix.c"
     posix_imports = gen_dir / "posix_imports.list"
     n.rule(name="ps4_posix_stubs",
-           command=f"{python} tools/android_posix_stubs.py {LINUX_DIR}/src/posix.h {guest_posix_c} {posix_imports}",
+           command=f"{python} tools/android_posix_stubs.py {LINUX_DIR}/src/posix.h {LINUX_DIR}/src/browser_http.h {guest_posix_c} {posix_imports}",
            description="PS4 POSIX STUBS")
     n.build(outputs=[guest_posix_c, posix_imports], rule="ps4_posix_stubs",
-            implicit=[Path("tools/android_posix_stubs.py"), LINUX_DIR / "src" / "posix.h"])
+            implicit=[Path("tools/android_posix_stubs.py"), LINUX_DIR / "src" / "posix.h",
+                      LINUX_DIR / "src" / "browser_http.h"])
 
     imports_s = gen_dir / "imports.s"
     host_table_c = host_gen / "host_import_table.c"
@@ -262,7 +264,12 @@ def generate_ps4_build(n: Writer, sln: Any) -> None:
         f"-isystem {libc_include}", f"-isystem {arch}", f"-isystem {MUSL_DIR}/arch/generic",
         f"-isystem {MUSL_DIR}/include", *([f"-idirafter {resource_dir}/include"] if resource_dir else []),
     ]
-    guest_abi = " ".join(GUEST_ABI_FLAGS + ["-DHALO_CUSTOM_EDITION", "-DHALO_MAP_LIST"]
+    guest_abi = " ".join(GUEST_ABI_FLAGS + [
+        f"-DHALO_CONSOLE_PLAYERS={int(getattr(sln, 'console_players', 16) or 16)}",
+        "-DHALO_CUSTOM_EDITION", "-DHALO_MAP_LIST",
+        # the PC port's game list and Chupathingy online menus (ONLINE GAMES, ONLINE
+        # CO-OP, SELECT MAP, GAME SETUP, the hosted lobby; HALO_GAME_BROWSER)
+        "-DHALO_GAME_BROWSER"]
                          + configuration_defines(sln))
     guest_code = " ".join(GUEST_CODE_FLAGS)
     # profile-guided optimisation with the Linux build's profile (as the
@@ -323,22 +330,34 @@ def generate_ps4_build(n: Writer, sln: Any) -> None:
     for source in sorted(Path(config["game_sources"]).glob("*.c")):
         objects.append(guest_object(source, game_cflags))
 
+    # the dedicated server's director, with the game browser (port/linux/host)
+    for source in director_sources():
+        objects.append(guest_object(source, game_cflags))
+
     # the platform layer shared with Linux, and the guest runtime
     platform_cflags = " ".join([
         guest_abi, guest_code, "-std=gnu11", "-D_GNU_SOURCE", "-DHALO_LINUX_PLATFORM_LAYER", "-w", profile_flags, lto_flags,
         f"-include {prefix_header}", f"-include {platform_semantics_header}",
         f"-I{LINUX_DIR}/src", f"-I{LINUX_DIR}/include", f"-I{runtime_dir}",
-        f"-I{ANDROID_DIR}/include", f"-I{ANDROID_DIR}/host", f"-I{TOML_DIR}", f"-I{EXPAT_DIR}", f"-I{KCP_DIR}", f"-I{MONOCYPHER_DIR}",
-        f"-I{ZLIB_DIR}", "-Isource -Isource/cseries",
+        f"-I{ANDROID_DIR}/include", f"-I{ANDROID_DIR}/host", f"-I{TOML_DIR}", f"-I{EXPAT_DIR}", f"-I{KCP_DIR}", f"-I{QRCODEGEN_DIR}",
+        f"-I{MONOCYPHER_DIR}", f"-I{STB_DIR}", f"-I{ZLIB_DIR}", "-Isource -Isource/cseries",
         f"-I{SDL_DIR}/include", f"-I{gl_include_root}", *libc_includes, f"-idirafter {XDK_INCLUDE}",
     ])
     guest_host_only = {"memory_watch.c"}  # replaced by guest_memory_watch.c
+    # (the overlay's fonts: stb_truetype; their data, tools/embed_assets.py --fonts)
+    guest_posix = {"posix_ui_font.c": f"-I{STB_DIR}"}
     for source in sorted((LINUX_DIR / "src").glob("*.c")):
+        if source.name in guest_posix:
+            objects.append(guest_object(source, f"{platform_cflags} {guest_posix[source.name]}"))
+            continue
         if source.name.startswith("posix_") or source.name in guest_host_only:
             continue
         objects.append(guest_object(source, platform_cflags))
-    for source in hud_assets_build(n, "ps4", gen_dir / "hud_hires_assets.c"):
+    for source in (hud_assets_build(n, "ps4", gen_dir / "hud_hires_assets.c")
+                   + ui_fonts_build(n, "ps4", gen_dir / "ui_fonts.c", sln)):
         objects.append(guest_object(source, platform_cflags))
+    # Link Profile's QR code (port/third_party/qrcodegen; browser.c)
+    objects.append(guest_object(QRCODEGEN_DIR / "qrcodegen.c", platform_cflags))
     objects.append(guest_object(TOML_DIR / "tomlc17.c", platform_cflags))
     for name in EXPAT_SOURCES:
         objects.append(guest_object(EXPAT_DIR / name, platform_cflags))

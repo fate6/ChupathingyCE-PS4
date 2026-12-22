@@ -235,13 +235,30 @@ static struct
 	float last_scale;
 
 	struct vertex vertices[MAXIMUM_QUADS * 6];
-#ifdef HALO_BGFX
-	/* (the bgfx backend: the atlas's texels here, the rows changed since it
-	last had them, and the icons premultiplied; d3d8_bgfx.inl draws) */
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
+	/* (the bgfx and Vulkan backends: the atlas's texels here, the rows changed since they
+	last had them, and the icons premultiplied; d3d8_bgfx.inl / d3d8_vk.inl draw) */
 	unsigned char *atlas_texels, *icon_texels;
 	int dirty_top, dirty_bottom;
 #endif
 } overlay;
+
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
+/* whether the renderer now is one that draws the overlay from these arrays
+(d3d8_bgfx.inl's or d3d8_vk.inl's) rather than with OpenGL */
+static int overlay_owns_texels(void)
+{
+#ifdef HALO_BGFX
+	if (xgpu_bgfx)
+		return 1;
+#endif
+#ifdef HALO_VULKAN
+	if (xgpu_vulkan)
+		return 1;
+#endif
+	return 0;
+}
+#endif
 
 /* ---------- the device's buttons */
 
@@ -1945,23 +1962,8 @@ static int set_up(void)
 
 	if (overlay.ready || overlay.failed)
 		return overlay.ready;
-#ifdef HALO_VULKAN
-	if (xgpu_vulkan)
-	{
-		/* (not drawn under the Vulkan backend yet: d3d8_vk.inl) */
-		static BOOL said;
-
-		if (!said)
-		{
-			said = TRUE;
-			platform_log("overlay: not drawn with the Vulkan renderer yet");
-		}
-		overlay.failed = TRUE;
-		return FALSE;
-	}
-#endif
-#ifdef HALO_BGFX
-	if (xgpu_bgfx)
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
+	if (overlay_owns_texels())
 	{
 		int size = ui_prompt_icon_size, icon, texel;
 
@@ -2210,8 +2212,8 @@ static struct glyph *glyph(int font, int pixel_size, unsigned int codepoint, int
 		{
 			for (row = 0; row < height; row++)
 				memcpy(bordered + (row + 1) * bordered_width + 1, bitmap + row * width, (size_t)width);
-#ifdef HALO_BGFX
-			if (xgpu_bgfx)
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
+			if (overlay_owns_texels())
 			{
 				for (row = 0; row < bordered_height; row++)
 					memcpy(overlay.atlas_texels + (overlay.shelf_y - 1 + row) * ATLAS_SIZE + overlay.shelf_x - 1,
@@ -2327,7 +2329,7 @@ static void put_vertex(struct vertex *vertex, float x, float y, float u, float v
 	vertex->color[3] = (unsigned char)color;
 }
 
-#ifdef HALO_BGFX
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
 /* the quads as triangles in window pixels, each layer's shapes, then its
 text, then the next layer's (shape_count of them shapes, the rest glyphs);
 how many vertices */
@@ -2513,12 +2515,12 @@ void ui_overlay_present(int x, int y, int width, int height, int window_width, i
 	/* the picture's top left, in window pixels from the window's top */
 	origin_x = (float)x + ((float)width - LAYOUT_WIDTH * scale) * 0.5f;
 	origin_y = (float)(window_height - (y + height));
-#ifdef HALO_BGFX
-	if (xgpu_bgfx)
+#if defined(HALO_BGFX) || defined(HALO_VULKAN)
+	if (overlay_owns_texels())
 	{
-		/* (the bgfx backend draws: d3d8_bgfx.inl) */
+		/* (the bgfx or Vulkan backend draws: d3d8_bgfx.inl / d3d8_vk.inl) */
 		float cutouts[4][4];
-		int cutout;
+		int cutout, uploaded = 0;
 
 		shape_count = overlay.quad_count;
 		for (index = 0; index < overlay.text_count; index++)
@@ -2532,18 +2534,41 @@ void ui_overlay_present(int x, int y, int width, int height, int window_width, i
 			cutouts[cutout][2] = origin_x + overlay.cutouts[cutout][2] * scale;
 			cutouts[cutout][3] = origin_y + overlay.cutouts[cutout][3] * scale;
 		}
-		/* (the medals' atlas let go once bgfx has it) */
-		if (xgpu_bgfx_overlay_draw(overlay.vertices, count, (int)sizeof(struct vertex), overlay.atlas_texels, ATLAS_SIZE,
-			overlay.dirty_top, overlay.dirty_bottom, overlay.icon_texels, ui_prompt_icon_size, NUMBER_OF_ICONS,
-			picture_pixels, picture_width, picture_height, picture_serial,
-			overlay.plasma_drawn ? overlay.plasma_pixels : NULL, overlay.plasma_width, overlay.plasma_height,
-			overlay.plasma_serial, overlay.plasma_shift, overlay.cellwall,
+#ifdef HALO_BGFX
+		if (xgpu_bgfx)
+		{
+			/* (the medals' atlas let go once bgfx has it) */
+			uploaded = xgpu_bgfx_overlay_draw(overlay.vertices, count, (int)sizeof(struct vertex), overlay.atlas_texels, ATLAS_SIZE,
+				overlay.dirty_top, overlay.dirty_bottom, overlay.icon_texels, ui_prompt_icon_size, NUMBER_OF_ICONS,
+				picture_pixels, picture_width, picture_height, picture_serial,
+				overlay.plasma_drawn ? overlay.plasma_pixels : NULL, overlay.plasma_width, overlay.plasma_height,
+				overlay.plasma_serial, overlay.plasma_shift, overlay.cellwall,
 #ifdef HALO_MEDAL_ICONS
-			overlay.medals_drawn ? medal_texels() : NULL, ui_medal_atlas_width, ui_medal_atlas_height,
+				overlay.medals_drawn ? medal_texels() : NULL, ui_medal_atlas_width, ui_medal_atlas_height,
 #else
-			NULL, 0, 0,
+				NULL, 0, 0,
 #endif
-			(const float (*)[4])cutouts, window_width, window_height) && overlay.medal_texels)
+				(const float (*)[4])cutouts, window_width, window_height);
+		}
+#endif
+#ifdef HALO_VULKAN
+		if (xgpu_vulkan)
+		{
+			/* (the medals' atlas let go once Vulkan has it) */
+			uploaded = xgpu_vulkan_overlay_draw(overlay.vertices, count, (int)sizeof(struct vertex), overlay.atlas_texels, ATLAS_SIZE,
+				overlay.dirty_top, overlay.dirty_bottom, overlay.icon_texels, ui_prompt_icon_size, NUMBER_OF_ICONS,
+				picture_pixels, picture_width, picture_height, picture_serial,
+				overlay.plasma_drawn ? overlay.plasma_pixels : NULL, overlay.plasma_width, overlay.plasma_height,
+				overlay.plasma_serial, overlay.plasma_shift, overlay.cellwall,
+#ifdef HALO_MEDAL_ICONS
+				overlay.medals_drawn ? medal_texels() : NULL, ui_medal_atlas_width, ui_medal_atlas_height,
+#else
+				NULL, 0, 0,
+#endif
+				(const float (*)[4])cutouts, window_width, window_height, overlay_output);
+		}
+#endif
+		if (uploaded && overlay.medal_texels)
 		{
 			free(overlay.medal_texels);
 			overlay.medal_texels = NULL;

@@ -41,7 +41,7 @@ endif()
 # the platform's posix units the host runs in its own process; a checkout that has dropped one
 # (Chupathingy's browser DTLS, its browser play replaced) simply does not link it
 set(HOST_POSIX_SOURCES)
-foreach(unit posix_files posix_net posix_upnp posix_dtls posix_mcc_preview link_register discord_register)
+foreach(unit posix_files posix_net posix_upnp posix_dtls posix_mcc_preview posix_browser link_register discord_register)
     if(EXISTS ${LINUX_SRC}/${unit}.c)
         list(APPEND HOST_POSIX_SOURCES ${LINUX_SRC}/${unit}.c)
     endif()
@@ -53,6 +53,7 @@ add_executable(eboot opence_port.cpp ${PORT}/ps4_vk_wsi.cpp ${PS4_RUNTIME_SOURCE
     ${HOST_SOURCES} ${EXTRA_HOST_SOURCES} ${VK_SOURCES}
     ${GENERATED}/host_import_table.c
     ${HOST_POSIX_SOURCES}
+    ${OPENCE_SRC}/port/console/https/console_https_roots.c
     ${MINIUPNPC_SOURCES} ${MBEDTLS_SOURCES})
 target_include_directories(eboot PRIVATE
     ${HOST} ${GENERATED} ${OPENCE_SRC}/port/android/include ${OPENCE_SRC}/port/android/host ${LINUX_SRC}
@@ -64,6 +65,12 @@ target_compile_definitions(eboot PRIVATE OPENCE_PS4_VERSION="${OPENCE_VERSION}"
 target_compile_options(eboot PRIVATE -Wno-everything)
 set_source_files_properties(${HOST_SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wno-unused-function")
 set_source_files_properties(${HOST_POSIX_SOURCES} PROPERTIES COMPILE_OPTIONS "-include;${HOST}/host_posix_compat.h")
+if(EXISTS ${LINUX_SRC}/posix_browser.c)
+    # the game list's requests (browser.c): http over posix_net's sockets, https with Mbed TLS;
+    # HALO_PS4 selects the pinned console roots (port/console/https/console_https_roots.c)
+    set_source_files_properties(${LINUX_SRC}/posix_browser.c PROPERTIES COMPILE_OPTIONS
+        "-include;${HOST}/host_posix_compat.h;-DHALO_GAME_BROWSER;-DHALO_PS4=1")
+endif()
 
 # Mesa: RADV as whole archives, as Mesa's own shared-library link has it: its dispatch tables refer to entry points
 # through weak symbols, which don't pull archive members (they'd silently be NULL); libvulkan_radeon.a holds the
@@ -85,7 +92,7 @@ target_link_libraries(eboot PRIVATE --whole-archive ${RADV_LIBS} --no-whole-arch
 # the Vulkan renderer's shader compiler (glslang's C interface, built for the PS4 in the sysroot)
 target_link_libraries(eboot PRIVATE ${PS4_SYSROOT}/lib/libglslang.a ${PS4_SYSROOT}/lib/libglslang-default-resource-limits.a)
 target_link_libraries(eboot PRIVATE
-    SceSysmodule SceSystemService SceUserService SceVideoOut SceAudioOut ScePad SceNet SceNetCtl)
+    SceSysmodule SceSystemService SceUserService SceVideoOut SceAudioOut ScePad SceNet SceNetCtl SceImeDialog)
 # the Piglet probe (host_piglet_probe.c): Sony's OpenGL ES and its shader table;
 # the modules themselves are loaded from the console's own card at run time
 target_link_libraries(eboot PRIVATE ScePigletv2VSH ScePrecompiledShaders)

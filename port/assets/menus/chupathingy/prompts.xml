@@ -6,43 +6,57 @@ Nintendo pad's own: port/linux/game/menu_tags.c's pc_menu_button_key_cap).
 Their own tags, not ui.map's, so that they show in a game's pause menu
 too.
 
-The consoles that draw no overlay (platform="console": the Xbox 360 and the
-Wii U, halo_console_features.h's HALO_CONSOLE_MENU_PLATFORM) draw A, B, X
-and Y with ui.map's own pictures instead, the Xbox's, scaled to the prompt
-(in a game's map, which has not got them, nothing). The Wii U's buttons go
-by their labels (A accepts, B backs out), so the letters are right there
-too. ui.map has no pictures of white and black, which are other buttons on
-these consoles (LB and RB, L and R): those stay blank there. -->
+The Xbox 360 and the Wii U (platform="x360 wiiu"; console draws no
+overlay) draw A, B, X and Y with ui.map's own pictures instead, the Xbox's,
+scaled to the prompt's 20x22 box (in a game's map, which has not got them,
+nothing). The Wii U's buttons go by their labels (A accepts, B backs out), so
+the letters are right there too. The PS4 (platform="ps4") draws PlayStation
+shapes with DKrumpp's HD buttons (port/assets/buttons_hd), Cross, Circle,
+Square and Triangle, scaled to the same 20x22 box. ui.map has no pictures of white
+and black, which are other buttons on these consoles (LB and RB, L and R):
+those stay blank there. -->
 <menus>
 	<bitmap name="chupathingy/prompts/a_butn" platform="desktop android switch">
 		<frame png="ce/port/blank__0.png" width="4" height="4"/>
 	</bitmap>
-	<bitmap name="chupathingy/prompts/a_butn" platform="console">
-		<frame map="ui\shell\bitmaps\a_butn" index="0" width="28" height="28"/>
+	<bitmap name="chupathingy/prompts/a_butn" platform="x360 wiiu">
+		<frame map="ui\shell\bitmaps\a_butn" index="0" width="20" height="22"/>
+	</bitmap>
+	<bitmap name="chupathingy/prompts/a_butn" platform="ps4">
+		<frame png="chupathingy/prompts/ps4/a_butn.png" width="20" height="22"/>
 	</bitmap>
 	<widget name="chupathingy/prompts/a" controller="1" width="20" height="22" bitmap="chupathingy/prompts/a_butn">
 	</widget>
 	<bitmap name="chupathingy/prompts/b_butn" platform="desktop android switch">
 		<frame png="ce/port/blank__0.png" width="4" height="4"/>
 	</bitmap>
-	<bitmap name="chupathingy/prompts/b_butn" platform="console">
-		<frame map="ui\shell\bitmaps\b_butn" index="0" width="28" height="28"/>
+	<bitmap name="chupathingy/prompts/b_butn" platform="x360 wiiu">
+		<frame map="ui\shell\bitmaps\b_butn" index="0" width="20" height="22"/>
+	</bitmap>
+	<bitmap name="chupathingy/prompts/b_butn" platform="ps4">
+		<frame png="chupathingy/prompts/ps4/b_butn.png" width="20" height="22"/>
 	</bitmap>
 	<widget name="chupathingy/prompts/b" controller="1" width="20" height="22" bitmap="chupathingy/prompts/b_butn">
 	</widget>
 	<bitmap name="chupathingy/prompts/x_butn" platform="desktop android switch">
 		<frame png="ce/port/blank__0.png" width="4" height="4"/>
 	</bitmap>
-	<bitmap name="chupathingy/prompts/x_butn" platform="console">
-		<frame map="ui\shell\bitmaps\x_butn" index="0" width="28" height="28"/>
+	<bitmap name="chupathingy/prompts/x_butn" platform="x360 wiiu">
+		<frame map="ui\shell\bitmaps\x_butn" index="0" width="20" height="22"/>
+	</bitmap>
+	<bitmap name="chupathingy/prompts/x_butn" platform="ps4">
+		<frame png="chupathingy/prompts/ps4/x_butn.png" width="20" height="22"/>
 	</bitmap>
 	<widget name="chupathingy/prompts/x" controller="1" width="20" height="22" bitmap="chupathingy/prompts/x_butn">
 	</widget>
 	<bitmap name="chupathingy/prompts/y_butn" platform="desktop android switch">
 		<frame png="ce/port/blank__0.png" width="4" height="4"/>
 	</bitmap>
-	<bitmap name="chupathingy/prompts/y_butn" platform="console">
-		<frame map="ui\shell\bitmaps\y_butn" index="0" width="28" height="28"/>
+	<bitmap name="chupathingy/prompts/y_butn" platform="x360 wiiu">
+		<frame map="ui\shell\bitmaps\y_butn" index="0" width="20" height="22"/>
+	</bitmap>
+	<bitmap name="chupathingy/prompts/y_butn" platform="ps4">
+		<frame png="chupathingy/prompts/ps4/y_butn.png" width="20" height="22"/>
 	</bitmap>
 	<widget name="chupathingy/prompts/y" controller="1" width="20" height="22" bitmap="chupathingy/prompts/y_butn">
 	</widget>

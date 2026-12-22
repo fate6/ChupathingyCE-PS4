@@ -74,9 +74,12 @@ int32_t ps4_map_flexible(void **address, size_t size, int32_t protection, int32_
 
 /* the pools, in the order they are drawn from: above the image first (the
 Custom Edition tag cache wants 0x40440000, Xbox build pointers) */
+/* (128 MB for the guest image: 0x88000000-0x90000000; the game-browser build
+is ~78 MB with its embedded overlay fonts and bss) */
+#define PS4_IMAGE_RESERVE 0x08000000ULL
 static const struct { uint64_t base, end; } pool_ranges[] =
 {
-	{ 0x8c000000ULL, 0xff000000ULL },
+	{ 0x90000000ULL, 0xff000000ULL },
 	{ 0x42000000ULL, 0x80000000ULL },
 	{ 0x20000000ULL, 0x42000000ULL },
 };
@@ -233,7 +236,7 @@ int host_memory_initialize(void)
 
 	/* the image's range, address space only until the image loads */
 	at = (void *)(uintptr_t)HALO_GUEST_IMAGE_BASE;
-	result = ps4_reserve_range(&at, HALO_GUEST_IMAGE_RESERVE, PS4_MAP_FIXED, 0);
+	result = ps4_reserve_range(&at, PS4_IMAGE_RESERVE, PS4_MAP_FIXED, 0);
 	if (result != 0 || at != (void *)(uintptr_t)HALO_GUEST_IMAGE_BASE)
 	{
 		host_logf(HOST_LOG_ERROR, "cannot reserve the guest image range at %08x (%#x)", HALO_GUEST_IMAGE_BASE,
@@ -264,7 +267,7 @@ int host_memory_initialize(void)
 		(unsigned long long)(ps4_direct_memory_size() >> 20), (unsigned long long)(host_direct_memory_free() >> 20));
 	host_logf(HOST_LOG_INFO, "Xbox window %08x-%08x, image range %08x-%08x; direct memory free %llu MB",
 		HALO_GUEST_WINDOW_BASE, HALO_GUEST_WINDOW_BASE + HALO_GUEST_WINDOW_SIZE, HALO_GUEST_IMAGE_BASE,
-		HALO_GUEST_IMAGE_BASE + HALO_GUEST_IMAGE_RESERVE, (unsigned long long)(host_direct_memory_free() >> 20));
+		HALO_GUEST_IMAGE_BASE + PS4_IMAGE_RESERVE, (unsigned long long)(host_direct_memory_free() >> 20));
 	return 0;
 }
 
@@ -276,7 +279,7 @@ int host_memory_map_image(uint32_t base, uint32_t code_size, uint32_t size)
 	void *at = (void *)(uintptr_t)base;
 	int result;
 
-	if (base != HALO_GUEST_IMAGE_BASE || length > HALO_GUEST_IMAGE_RESERVE || code_length > length)
+	if (base != HALO_GUEST_IMAGE_BASE || length > PS4_IMAGE_RESERVE || code_length > length)
 	{
 		host_logf(HOST_LOG_ERROR, "the guest image (%08x, %u bytes) does not fit its range", base, size);
 		return -1;

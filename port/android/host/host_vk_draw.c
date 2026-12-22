@@ -565,6 +565,23 @@ static void skipped(unsigned *counter, const char *why)
 		host_logf(HOST_LOG_WARN, "vk: a draw is skipped: %s", why);
 }
 
+/* ---------- hang bisect (debug.vk_hang_bisect): the state and the helpers, defined at the end of this
+file; declared here because a draw is recorded (and scanned, clamped, substituted) before they appear */
+
+static int bisect_state; /* 0 not asked, 1 on, -1 off */
+static VkQueryPool bisect_pools[HOST_VK_FRAMES]; /* one a frame slot: a slot being recorded must not clear the
+markers of the submission that hung */
+static unsigned bisect_this_frame[HOST_VK_FRAMES], bisect_all;
+static unsigned bisect_frames; /* every frame seen, bisect or not: the debug gates count like the log does */
+static unsigned bisect_from;
+static int bisect_from_read;
+static int bisect_armed[HOST_VK_FRAMES];
+static VkBuffer substitute_buffers[HOST_VK_FRAMES];
+static VkDeviceMemory substitute_memories[HOST_VK_FRAMES];
+static uint16_t *substitute_mapped[HOST_VK_FRAMES];
+static void scan_geometry(const struct vk_command_draw *draw, unsigned count);
+static int substitute_ready(unsigned slot, unsigned count, uint32_t max_index, unsigned *repeats);
+
 void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 {
 	struct host_vk_frame *frame = &B.frames[B.frame];
@@ -584,9 +601,47 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	VkRect2D scissor;
 	int64_t x0, y0, x1, y1;
 	unsigned index;
+	unsigned count;
+	int dummy_only = 0;
 	float depth_min, depth_max;
 
 	(void)size;
+	count = draw->count;
+	{
+		static unsigned limit, limit_from, scan_min, substitute, substitute_min;
+		static int read_done;
+
+		if (!read_done)
+		{
+			const char *v;
+
+			v = getenv("debug.vk_draw_count_limit");
+			limit = v ? (unsigned)strtoul(v, NULL, 0) : 0;
+			v = getenv("debug.vk_draw_count_limit_from");
+			/* -1 (the default) means "every frame"; when set, earlier frames are left untouched, so a
+			 * clamped build still reaches the frame under test the way the unclamped one does */
+			limit_from = v ? (unsigned)strtoul(v, NULL, 0) : 0;
+			v = getenv("debug.vk_geometry_scan_min");
+			scan_min = v ? (unsigned)strtoul(v, NULL, 0) : 128;
+			v = getenv("debug.vk_index_substitute");
+			substitute = v && *v && *v != '0' ? 1 : 0;
+			v = getenv("debug.vk_index_substitute_min");
+			substitute_min = v ? (unsigned)strtoul(v, NULL, 0) : 256;
+			read_done = 1;
+		}
+		if (limit && count > limit && (bisect_frames - 1) >= limit_from)
+		{
+			unsigned was = count;
+
+			count = limit;
+			if (host_vk_bisect_enabled())
+				host_logf(HOST_LOG_INFO, "bisect:   count clamped %u -> %u (frame %u)", draw->count, count,
+					bisect_frames - 1);
+			(void)was;
+		}
+		if (draw->indexed && host_vk_bisect_enabled() && count >= scan_min)
+			scan_geometry(draw, count);
+	}
 	if (draw->state.binding_count > VK_DRAW_STREAMS)
 	{
 		skipped(&B.counts.draws_skipped_other, "more bindings than a draw can have");
@@ -655,12 +710,29 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	}
 	/* what each stage samples: its image, a render target (made readable, which ends the rendering), a mip composite, or a
 	dummy of the shader's type when there is none (counted when a texture was asked for) */
+	{
+		static int no_textures = -1;
+		static unsigned no_textures_from;
+
+		if (no_textures < 0)
+		{
+			const char *value = getenv("debug.vk_no_textures");
+
+			no_textures = value && *value && *value != '0' ? 1 : 0;
+			value = getenv("debug.vk_no_textures_from");
+			no_textures_from = value ? (unsigned)strtoul(value, NULL, 0) : 0;
+		}
+		if (no_textures && (bisect_frames - 1) >= no_textures_from)
+			dummy_only = 1;
+	}
 	for (index = 0; index < VK_DRAW_TEXTURE_STAGES; index++)
 	{
 		const struct vk_draw_texture *texture = &draw->textures[index];
 		int type = texture->sampler_type >= 1 && texture->sampler_type <= 3 ? (int)texture->sampler_type - 1 : 0;
 
 		views[index] = dummies.view[type];
+		if (dummy_only)
+			continue;
 		if (texture->kind == VK_TEXTURE_IMAGE)
 		{
 			const struct host_vk_image *image = host_vk_image_get(texture->id);
@@ -732,6 +804,7 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 		return;
 	}
 	command = host_vk_frame_command();
+	host_vk_bisect_here(command, (unsigned)(frame - B.frames), "draw setup start");
 	/* a visibility test being made counts this draw's samples */
 	host_vk_visibility_draw(command);
 	section_record += draw_cycles() - at;
@@ -909,18 +982,375 @@ void host_vk_command_draw(const struct vk_command_draw *draw, uint32_t size)
 	}
 	draw_state_valid = 1;
 
+	{
+		static int substitute, read_done;
+		static unsigned substitute_min;
+
+		if (!read_done)
+		{
+			const char *v = getenv("debug.vk_index_substitute");
+
+			substitute = v && *v && *v != '0' ? 1 : 0;
+			v = getenv("debug.vk_index_substitute_min");
+			substitute_min = v ? (unsigned)strtoul(v, NULL, 0) : 256;
+			read_done = 1;
+		}
+		if (substitute && draw->indexed && count >= substitute_min && count <= 65535)
+		{
+			uint32_t avail = 0;
+			const uint16_t *idx = host_vk_mirror_data(draw->index_data.id, draw->index_data.offset, count * 2,
+				&avail);
+
+			if (idx)
+			{
+				uint32_t mx = 0;
+				unsigned i, repeats = 0;
+
+				for (i = 0; i < count; i++)
+					if (idx[i] != 0xffff && idx[i] > mx)
+						mx = idx[i];
+				if (substitute_ready((unsigned)(frame - B.frames), count, mx, &repeats))
+				{
+					index_buffer = substitute_buffers[(unsigned)(frame - B.frames)];
+					index_offset = 0;
+					host_logf(HOST_LOG_INFO, "bisect:   indices substituted: %u entries of (i %% %u)", count,
+						repeats);
+				}
+			}
+		}
+	}
+	host_vk_bisect_here(command, (unsigned)(frame - B.frames), "draw about to be issued");
 	vkCmdBindVertexBuffers(command, 0, draw->state.binding_count, buffers, offsets);
 	if (draw->indexed)
 	{
 		vkCmdBindIndexBuffer(command, index_buffer, index_offset, VK_INDEX_TYPE_UINT16);
-		vkCmdDrawIndexed(command, draw->count, 1, 0, draw->vertex_offset, 0);
+		vkCmdDrawIndexed(command, count, 1, 0, draw->vertex_offset, 0);
 	}
 	else
 	{
-		vkCmdDraw(command, draw->count, 1, 0, 0);
+		vkCmdDraw(command, count, 1, 0, 0);
 	}
+	host_vk_bisect_after_draw(command, draw, (unsigned)(frame - B.frames));
 	B.counts.draws_made++;
 	section_record += draw_cycles() - at;
+}
+
+/* ---------- hang bisect (debug.vk_hang_bisect)
+
+A GPU hang names no draw. With debug.vk_hang_bisect=1 every recorded draw is followed by an end-of-pipe
+timestamp written into that frame slot's query pool, and the draw's record is logged; when a submission's
+fence times out the pool says how many of its draws the GPU finished, so the logged line after that is the
+draw whose state hung it. Boot-time tool only: a PS partial flush a draw, so it serialises the frame. */
+
+
+#define BISECT_QUERIES 4096
+
+int host_vk_bisect_enabled(void)
+{
+	if (!bisect_state)
+	{
+		const char *value = getenv("debug.vk_hang_bisect");
+
+		bisect_state = value && *value && *value != '0' ? 1 : -1;
+	}
+	return bisect_state > 0;
+}
+
+/* a new frame's command buffer, outside any rendering: that slot's markers start clear */
+void host_vk_bisect_frame_start(VkCommandBuffer command, unsigned slot)
+{
+	VkQueryPoolCreateInfo info = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+
+	if (!bisect_from_read)
+	{
+		const char *from = getenv("debug.vk_hang_bisect_from");
+
+		bisect_from = from ? (unsigned)strtoul(from, NULL, 0) : 0;
+		bisect_from_read = 1;
+	}
+	bisect_frames++; /* all frames, bisect or not: the frame gates below count the same way as the log */
+	if (slot < HOST_VK_FRAMES)
+		bisect_armed[slot] = 0;
+	if (!host_vk_bisect_enabled() || slot >= HOST_VK_FRAMES)
+		return;
+	if (bisect_frames - 1 < bisect_from)
+		return;
+	bisect_armed[slot] = 1;
+	if (!bisect_pools[slot])
+	{
+		info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+		info.queryCount = BISECT_QUERIES;
+		if (!HOST_VK_CHECK(vkCreateQueryPool(B.device, &info, NULL, &bisect_pools[slot])))
+		{
+			host_logf(HOST_LOG_WARN, "bisect: cannot make the markers' query pool");
+			return;
+		}
+	}
+	vkCmdResetQueryPool(command, bisect_pools[slot], 0, BISECT_QUERIES);
+	bisect_this_frame[slot] = 0;
+	host_logf(HOST_LOG_INFO, "bisect: frame %u slot %u mark 0 frame start", bisect_frames - 1, slot);
+	vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, bisect_pools[slot], 0);
+	bisect_this_frame[slot] = 1;
+}
+
+/* Read a draw's indices from the static mirror and check every vertex they name: NaN / Inf / |value| >
+ * a million in the first floats of each bound stream, and whether the range each stream has to cover
+ * is inside what was actually uploaded. Passive: logging only, the draw is not changed. Used to tell
+ * "the draw's data is broken" from "the draw's size/shape is too much for 16 RBs". */
+static void scan_geometry(const struct vk_command_draw *draw, unsigned count)
+{
+	uint32_t avail = 0;
+	const uint16_t *idx;
+	uint32_t i, lo = 0xffff, hi = 0;
+	unsigned resets = 0;
+	unsigned negative = 0;
+	char line[900];
+	int at;
+	unsigned b;
+
+	idx = host_vk_mirror_data(draw->index_data.id, draw->index_data.offset, count * 2, &avail);
+	if (!idx)
+	{
+		host_logf(HOST_LOG_INFO, "bisect:   scan: the indices are not in a mirror (not readable here)");
+		return;
+	}
+	for (i = 0; i < count; i++)
+	{
+		if (idx[i] == 0xffff) /* the Xbox's primitive-restart index */
+		{
+			resets++;
+			continue;
+		}
+		if (idx[i] > hi)
+			hi = idx[i];
+		if (idx[i] < lo)
+			lo = idx[i];
+		if ((int32_t)idx[i] + draw->vertex_offset < 0)
+			negative++;
+	}
+	at = snprintf(line, sizeof line, "bisect:   scan: %u indices, %u..%u, %u restart, %u negative", count, lo, hi,
+		resets, negative);
+
+	for (b = 0; b < draw->state.binding_count && b < VK_DRAW_STREAMS; b++)
+	{
+		uint32_t have = 0, received = 0;
+		const unsigned char *base = host_vk_data_pointer(draw->vertex_buffers[b].id,
+			draw->vertex_buffers[b].offset, 0, &have, &received);
+		unsigned stride = draw->state.bindings[b].stride;
+		unsigned instance_rate = draw->state.bindings[b].rate != 0;
+		unsigned nan = 0, inf = 0, huge = 0, seen = 0;
+		uint64_t need = instance_rate ? stride : (uint64_t)(hi + 1) * stride;
+
+		if (!base || !stride)
+		{
+			at += snprintf(line + at, sizeof line - at, " | s%u %s", b, !base ? "not readable" : "no stride");
+			continue;
+		}
+		for (i = 0; i < count; i++)
+		{
+			int64_t v = instance_rate ? 0 : (int64_t)idx[i] + draw->vertex_offset;
+			uint64_t pos;
+			const float *f;
+
+			if (!instance_rate && (idx[i] == 0xffff || v < 0))
+				continue;
+			pos = (uint64_t)v * stride;
+			if (pos + stride > have)
+				continue;
+			f = (const float *)(base + pos);
+			seen++;
+			if (isnan(f[0]) || isnan(f[1]) || isnan(f[2]))
+				nan++;
+			if (isinf(f[0]) || isinf(f[1]) || isinf(f[2]))
+				inf++;
+			if (fabsf(f[0]) > 1e6f || fabsf(f[1]) > 1e6f || fabsf(f[2]) > 1e6f)
+				huge++;
+		}
+		at += snprintf(line + at, sizeof line - at,
+			" | s%u %s stride %u need %llu have %u recv %u seen %u nan %u inf %u huge %u",
+			b, instance_rate ? "inst" : "vert", stride, (unsigned long long)need, have, received, seen, nan, inf,
+			huge);
+	}
+	host_log(HOST_LOG_INFO, line);
+}
+
+/* A substitute index buffer for one draw (debug.vk_index_substitute): the same count and vertex range,
+ * with a pattern instead of the guest's indices (i % (max_index + 1)), so "the specific indices" can be
+ * told from "the count/shape". One buffer a frame slot; the slot's fence has passed before it is
+ * rewritten. */
+
+static int substitute_ready(unsigned slot, unsigned count, uint32_t max_index, unsigned *repeats)
+{
+	VkDeviceSize size = (VkDeviceSize)count * sizeof(uint16_t);
+	unsigned i;
+
+	if (slot >= HOST_VK_FRAMES || !count || count > 65535 || max_index == 0xffff)
+		return 0;
+	if (!substitute_buffers[slot])
+	{
+		if (!host_vk_buffer_make(size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+			&substitute_buffers[slot], &substitute_memories[slot], (void **)&substitute_mapped[slot]))
+			return 0;
+	}
+	for (i = 0; i < count; i++)
+		substitute_mapped[slot][i] = (uint16_t)(i % (max_index + 1));
+	*repeats = max_index + 1;
+	return 1;
+}
+
+/* a marker inside a draw's own recording: where in the draw the GPU stopped */
+void host_vk_bisect_here(VkCommandBuffer command, unsigned slot, const char *what)
+{
+	if (!host_vk_bisect_enabled() || slot >= HOST_VK_FRAMES || !bisect_armed[slot] || !bisect_pools[slot] ||
+	    bisect_this_frame[slot] >= BISECT_QUERIES)
+		return;
+	host_logf(HOST_LOG_INFO, "bisect: frame %u slot %u mark %u %s", bisect_frames - 1, slot,
+		bisect_this_frame[slot], what);
+	vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, bisect_pools[slot], bisect_this_frame[slot]);
+	bisect_this_frame[slot]++;
+	bisect_all++;
+}
+
+/* the draw was recorded: its record in the log, then a timestamp after it */
+void host_vk_bisect_after_draw(VkCommandBuffer command, const struct vk_command_draw *draw, unsigned slot)
+{
+	if (!host_vk_bisect_enabled() || slot >= HOST_VK_FRAMES || !bisect_armed[slot] || !bisect_pools[slot] ||
+	    bisect_this_frame[slot] >= BISECT_QUERIES)
+		return;
+	host_logf(HOST_LOG_INFO, "bisect: frame %u slot %u draw %u count %u indexed %u vp %.0f,%.0f %.0fx%.0f "
+		"vs %08x ps %08x", bisect_frames - 1, slot, bisect_this_frame[slot], draw->count, draw->indexed,
+		draw->viewport[0], draw->viewport[1], draw->viewport[2], draw->viewport[3], draw->vertex_shader,
+		draw->pixel_shader);
+	{
+		char line[700];
+		int at = snprintf(line, sizeof line, "bisect:   ib %u+%u vb", draw->index_data.id,
+			draw->index_data.offset);
+		unsigned i;
+
+		for (i = 0; i < draw->state.binding_count && i < VK_DRAW_STREAMS; i++)
+			at += snprintf(line + at, sizeof line - at, " %u+%u", draw->vertex_buffers[i].id,
+				draw->vertex_buffers[i].offset);
+		at += snprintf(line + at, sizeof line - at, " tex");
+		for (i = 0; i < VK_DRAW_TEXTURE_STAGES; i++)
+			at += snprintf(line + at, sizeof line - at, " %u/%u/%u/%ux%u", draw->textures[i].kind,
+				draw->textures[i].id, draw->textures[i].levels, draw->textures[i].width,
+				draw->textures[i].height);
+		at += snprintf(line + at, sizeof line - at, " target %ux%u depth %ux%u", B.color ? B.color->key.width : 0,
+			B.color ? B.color->key.height : 0, B.depth ? B.depth->key.width : 0,
+			B.depth ? B.depth->key.height : 0);
+		host_log(HOST_LOG_INFO, line);
+		if (draw->indexed)
+		{
+			uint32_t avail = 0;
+			const uint16_t *idx = host_vk_mirror_data(draw->index_data.id, draw->index_data.offset,
+				draw->count * 2, &avail);
+
+			if (idx)
+			{
+				uint32_t i, lo = 0xffff, hi = 0;
+				unsigned resets = 0;
+
+				for (i = 0; i < draw->count; i++)
+				{
+					if (idx[i] < lo)
+						lo = idx[i];
+					/* 0xffff is the Xbox's primitive-restart index */
+					if (idx[i] != 0xffff)
+					{
+						if (idx[i] > hi)
+							hi = idx[i];
+					}
+					else
+						resets++;
+				}
+				{
+					unsigned a = draw->count > 5 ? 5 : draw->count - 1;
+					unsigned b = draw->count > 7 ? 7 : draw->count - 1;
+
+					host_logf(HOST_LOG_INFO, "bisect:   indices %u..%u of %u, %u restart, first %u %u %u %u %u %u",
+						lo, hi, draw->count, resets, idx[0], idx[1], idx[2], idx[3], idx[a], idx[b]);
+				}
+			}
+			else if (!(draw->index_data.id & VK_DATA_MIRROR))
+				host_logf(HOST_LOG_INFO, "bisect:   indices in the frame ring (not readable here)");
+		}
+		if (draw->state.binding_count)
+		{
+			unsigned b;
+
+			for (b = 0; b < draw->state.binding_count && b < VK_DRAW_STREAMS; b++)
+			{
+				uint32_t avail = 0;
+				const float *v = host_vk_mirror_data(draw->vertex_buffers[b].id,
+					draw->vertex_buffers[b].offset, 32, &avail);
+
+				if (v)
+					host_logf(HOST_LOG_INFO, "bisect:   stream %u stride %u first %g %g %g %g %g %g %g %g", b,
+						draw->state.bindings[b].stride, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+			}
+			{
+				char attrs[400];
+				int at = 0;
+				unsigned a;
+
+				for (a = 0; a < 8 && draw->state.attributes[a].format; a++)
+					at += snprintf(attrs + at, sizeof attrs - at, " f%u/b%u/o%u", draw->state.attributes[a].format,
+						draw->state.attributes[a].binding, draw->state.attributes[a].offset);
+				host_logf(HOST_LOG_INFO, "bisect:   blend %u depth %u/%u/%u cull %u topo %u attrs%s",
+					draw->state.blend_enable, draw->state.depth_test, draw->state.depth_write,
+					draw->state.depth_compare_op, draw->state.cull_mode, draw->state.topology, attrs);
+			}
+		}
+	}
+	vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, bisect_pools[slot], bisect_this_frame[slot]);
+	bisect_this_frame[slot]++;
+	bisect_all++;
+}
+
+/* a mark after a command that is not a draw (a target, clear, upload, composite, visibility boundary...): the
+command the GPU never finished is the one after the last completed mark */
+void host_vk_bisect_command(unsigned type, unsigned size)
+{
+	unsigned slot = (unsigned)B.frame;
+	VkCommandBuffer command;
+
+	if (!host_vk_bisect_enabled() || slot >= HOST_VK_FRAMES || !bisect_armed[slot] || !bisect_pools[slot] ||
+	    bisect_this_frame[slot] >= BISECT_QUERIES)
+		return;
+	command = host_vk_frame_command();
+	host_logf(HOST_LOG_INFO, "bisect: frame %u slot %u mark %u command %u size %u", bisect_frames - 1, slot,
+		bisect_this_frame[slot], type, size);
+	vkCmdWriteTimestamp(command, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, bisect_pools[slot], bisect_this_frame[slot]);
+	bisect_this_frame[slot]++;
+	bisect_all++;
+}
+
+/* a slot's fence timed out: which of its marks the GPU finished (an untouched timestamp is TIMESTAMP_NOT_READY) */
+void host_vk_bisect_report(unsigned slot)
+{
+	static uint64_t values[BISECT_QUERIES];
+	unsigned count, done = 0, index;
+
+	if (!host_vk_bisect_enabled() || slot >= HOST_VK_FRAMES || !bisect_armed[slot] || !bisect_pools[slot])
+		return;
+	count = bisect_this_frame[slot];
+	if (!count)
+		return;
+	memset(values, 0, sizeof(uint64_t) * count);
+	if (vkGetQueryPoolResults(B.device, bisect_pools[slot], 0, count, sizeof(uint64_t) * count, values,
+			sizeof(uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_PARTIAL_BIT) != VK_SUCCESS)
+	{
+		host_logf(HOST_LOG_WARN, "bisect: cannot read the slot %u markers back", slot);
+		return;
+	}
+	for (index = 0; index < count; index++)
+	{
+		if (values[index] != 0 && values[index] != ~0ull)
+			done = index + 1;
+	}
+	host_logf(HOST_LOG_WARN, "bisect: frame %u slot %u: the GPU finished %u of %u marks (%u recorded in all frames); the "
+		"command after mark %u is the one that hung", bisect_frames - 1, slot, done, count, bisect_all,
+		done ? done - 1 : 0);
 }
 
 /* the draws' sections, as log_statistics's line: their shares of the draw work since the last call, then reset */

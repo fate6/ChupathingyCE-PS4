@@ -1477,6 +1477,7 @@ struct texture_cache_key
 {
 	unsigned long serial, map_generation;
 	int hires_settings, atlas_fields;
+	unsigned long atlas_serial;
 	unsigned long textures[D3DTSS_MAXSTAGES], palettes[D3DTSS_MAXSTAGES], modes[D3DTSS_MAXSTAGES];
 	DWORD states[D3DTSS_MAXSTAGES][10];
 	DWORD blend[3];
@@ -1897,6 +1898,7 @@ void xgpu_vulkan_picture_blank(void)
 static void vk_present(void)
 {
 	struct vk_command_present *command;
+	struct vk_surface back_buffer;
 	float scale[2];
 
 	if (!vk.ready)
@@ -1925,8 +1927,33 @@ static void vk_present(void)
 #else
 	host_vk_present_mode = platform_present_mode();
 #endif
+	surface_describe(&device.back_buffer, FALSE, &back_buffer, scale);
+#ifdef HALO_GAME_BROWSER
+	/* the overlay's screens and prompts, over the picture, before the PRESENT command so they
+	are drawn in the same frame (ui_overlay.c's Vulkan backend, d3d8_vk.inl below) */
+	if (back_buffer.kind == VK_SURFACE_COLOR && back_buffer.pixel_width > 0 && back_buffer.pixel_height > 0)
+	{
+		int window_width = 0, window_height = 0;
+
+		platform_video_drawable_size(&window_width, &window_height);
+		if (window_width > 0 && window_height > 0)
+		{
+			long width = window_width, height = (long)window_width * back_buffer.pixel_height / back_buffer.pixel_width;
+			long x, y;
+
+			if (height > window_height)
+			{
+				height = window_height;
+				width = (long)window_height * back_buffer.pixel_width / back_buffer.pixel_height;
+			}
+			x = (window_width - width) / 2;
+			y = (window_height - height) / 2;
+			ui_overlay_present((int)x, (int)y, (int)width, (int)height, window_width, window_height);
+		}
+	}
+#endif
 	command = stream_command(VK_COMMAND_PRESENT, sizeof(*command));
-	surface_describe(&device.back_buffer, FALSE, &command->back_buffer, scale);
+	command->back_buffer = back_buffer;
 	command->blank = vk_blank_frame ? 1 : 0;
 	command->picture = vk_picture_id;
 	command->picture_width = vk_picture_width;
@@ -2088,6 +2115,7 @@ static void texture_key_make(struct texture_cache_key *key)
 	key->map_generation = halo_map_generation;
 	key->hires_settings = hud_hires_settings();
 	key->atlas_fields = text_hires_atlas_fields();
+	key->atlas_serial = text_hires_atlas_serial();
 	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 	{
 		key->textures[stage] = (unsigned long)device.textures[stage];
@@ -2275,6 +2303,145 @@ void xgpu_vulkan_picture(const unsigned char *rgba, long width, long height)
 	vk_picture_id = id;
 	vk_picture_width = (uint32_t)width;
 	vk_picture_height = (uint32_t)height;
+}
+
+/* the overlay (ui_overlay.c) under the Vulkan backend: the atlas, icons, picture, plasma and medals
+as images in the backend's table (R8 atlas and RGBA images), the vertices put in the stream's data,
+and VK_COMMAND_OVERLAY drawing them over the presented picture (host_vk_present.c); whether the
+medals' atlas is the GPU's now */
+static uint32_t vk_overlay_atlas, vk_overlay_icons, vk_overlay_picture, vk_overlay_plasma, vk_overlay_medals;
+static int vk_overlay_atlas_size, vk_overlay_icon_size, vk_overlay_icon_count;
+static int vk_overlay_picture_serial = -1, vk_overlay_plasma_serial = -1;
+static int vk_overlay_medals_made, vk_overlay_medals_ready;
+static const unsigned char vk_overlay_zeros[4] = { 0, 0, 0, 0 };
+
+static uint32_t vk_overlay_image_id(uint32_t *id)
+{
+	if (!*id)
+		*id = vk_id_take();
+	return *id;
+}
+
+int xgpu_vulkan_overlay_draw(const void *vertices, int count, int vertex_bytes, const unsigned char *atlas, int atlas_size,
+	int dirty_top, int dirty_bottom, const unsigned char *icons, int icon_size, int icon_count,
+	const unsigned char *picture, int picture_width, int picture_height, int picture_serial,
+	const unsigned char *plasma, int plasma_width, int plasma_height, int plasma_serial, const float plasma_shift[8],
+	const float cellwall[12], const unsigned char *medals, int medals_width, int medals_height,
+	const float cutouts[4][4], int window_width, int window_height, const float output_encoding[4])
+{
+	struct vk_command_overlay *command;
+	uint32_t put;
+
+	(void)plasma_shift;
+	(void)cellwall;
+	if (!vk.ready || !count || !vertex_bytes || !atlas || atlas_size <= 0)
+		return 0;
+
+	/* the glyph atlas: R8, the rows changed since the last present */
+	if (!vk_overlay_image_id(&vk_overlay_atlas))
+		return 0;
+	if (vk_overlay_atlas_size != atlas_size)
+	{
+		vk_image_make(vk_overlay_atlas, VK_IMAGE_2D, VK_IMAGE_FORMAT_R8, (unsigned long)atlas_size,
+			(unsigned long)atlas_size, 1, 1);
+		vk_overlay_atlas_size = atlas_size;
+		dirty_top = 0;
+		dirty_bottom = atlas_size;
+	}
+	if (dirty_bottom > dirty_top && dirty_top >= 0 && dirty_bottom <= atlas_size)
+	{
+		vk_image_data(vk_overlay_atlas, 0, 0,
+			atlas + (size_t)dirty_top * (size_t)atlas_size,
+			(unsigned long)(dirty_bottom - dirty_top) * (unsigned long)atlas_size,
+			(unsigned long)dirty_top, (unsigned long)(dirty_bottom - dirty_top));
+	}
+
+	/* the button icons: premultiplied RGBA, stacked one icon's height each */
+	if (!vk_overlay_image_id(&vk_overlay_icons))
+		return 0;
+	if (icons && icon_size > 0 && icon_count > 0 &&
+		(vk_overlay_icon_size != icon_size || vk_overlay_icon_count != icon_count))
+	{
+		vk_image_make(vk_overlay_icons, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, (unsigned long)icon_size,
+			(unsigned long)icon_size * (unsigned long)icon_count, 1, 1);
+		vk_image_data(vk_overlay_icons, 0, 0, icons,
+			(unsigned long)icon_size * (unsigned long)icon_size * (unsigned long)icon_count * 4, 0, 0);
+		vk_overlay_icon_size = icon_size;
+		vk_overlay_icon_count = icon_count;
+	}
+
+	/* the picture (the picture itself, or the menus' art atlas): RGBA, uploaded when its serial changes */
+	if (!vk_overlay_image_id(&vk_overlay_picture))
+		return 0;
+	if (picture && picture_width > 0 && picture_height > 0 && picture_serial != vk_overlay_picture_serial)
+	{
+		vk_image_make(vk_overlay_picture, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, (unsigned long)picture_width,
+			(unsigned long)picture_height, 1, 1);
+		vk_image_data(vk_overlay_picture, 0, 0, picture,
+			(unsigned long)picture_width * (unsigned long)picture_height * 4, 0, 0);
+		vk_overlay_picture_serial = picture_serial;
+	}
+	else if (vk_overlay_picture_serial < 0 && !picture)
+	{
+		vk_image_make(vk_overlay_picture, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, 1, 1, 1, 1);
+		vk_image_data(vk_overlay_picture, 0, 0, vk_overlay_zeros, 4, 0, 0);
+		vk_overlay_picture_serial = -2;
+	}
+
+	/* the plasma's noise (the Guide's; unused on PS4) */
+	if (!vk_overlay_image_id(&vk_overlay_plasma))
+		return 0;
+	if (plasma && plasma_width > 0 && plasma_height > 0 && plasma_serial != vk_overlay_plasma_serial)
+	{
+		vk_image_make(vk_overlay_plasma, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, (unsigned long)plasma_width,
+			(unsigned long)plasma_height, 1, 1);
+		vk_image_data(vk_overlay_plasma, 0, 0, plasma,
+			(unsigned long)plasma_width * (unsigned long)plasma_height * 4, 0, 0);
+		vk_overlay_plasma_serial = plasma_serial;
+	}
+	else if (vk_overlay_plasma_serial < 0 && !plasma)
+	{
+		vk_image_make(vk_overlay_plasma, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, 1, 1, 1, 1);
+		vk_image_data(vk_overlay_plasma, 0, 0, vk_overlay_zeros, 4, 0, 0);
+		vk_overlay_plasma_serial = -2;
+	}
+
+	/* the medals' atlas, premultiplied, once a medal is drawn */
+	if (!vk_overlay_image_id(&vk_overlay_medals))
+		return 0;
+	if (medals && medals_width > 0 && medals_height > 0 && !vk_overlay_medals_ready)
+	{
+		vk_image_make(vk_overlay_medals, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, (unsigned long)medals_width,
+			(unsigned long)medals_height, 1, 1);
+		vk_image_data(vk_overlay_medals, 0, 0, medals,
+			(unsigned long)medals_width * (unsigned long)medals_height * 4, 0, 0);
+		vk_overlay_medals_ready = 1;
+		vk_overlay_medals_made = 1;
+	}
+	else if (!vk_overlay_medals_made)
+	{
+		vk_image_make(vk_overlay_medals, VK_IMAGE_2D, VK_IMAGE_FORMAT_RGBA, 1, 1, 1, 1);
+		vk_image_data(vk_overlay_medals, 0, 0, vk_overlay_zeros, 4, 0, 0);
+		vk_overlay_medals_made = 1;
+	}
+
+	put = vk_data_put(vertices, (unsigned long)count * (unsigned long)vertex_bytes);
+	command = stream_command(VK_COMMAND_OVERLAY, sizeof(*command));
+	command->vertices.id = put;
+	command->vertices.offset = 0;
+	command->vertex_count = (uint32_t)count;
+	command->vertex_bytes = (uint32_t)vertex_bytes;
+	command->textures[0] = vk_overlay_atlas;
+	command->textures[1] = vk_overlay_icons;
+	command->textures[2] = vk_overlay_picture;
+	command->textures[3] = vk_overlay_plasma;
+	command->textures[4] = vk_overlay_medals;
+	command->window_width = (float)window_width;
+	command->window_height = (float)window_height;
+	command->icon_count = (float)icon_count;
+	memcpy(command->cutouts, cutouts, sizeof(command->cutouts));
+	memcpy(command->output_encoding, output_encoding, sizeof(command->output_encoding));
+	return !medals || vk_overlay_medals_ready;
 }
 
 /* whether BC1 to BC3 go to the device as they are (said once) */
