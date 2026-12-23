@@ -243,7 +243,7 @@ static wchar_t *custom_edition_keyboard_string(long tag_index, short string_inde
 and multiplayer game text) still name the Xbox console; show PS4 wording. */
 static wchar_t *ps4_console_string(wchar_t *string)
 {
-	static wchar_t saved_checkpoint[] = L"Saving last checkpoint...\r\nplease don't turn off\r\nyour PlayStation 4 console.";
+	static wchar_t saved_checkpoint[] = L"Saving last checkpoint...\r\nplease don't turn off\r\nyour PS4 console.";
 	static wchar_t waiting[] = L"Waiting for another PS4 console";
 
 	if (!ustrcmp(string, L"Saving last checkpoint...\r\nplease don't turn off\r\nyour Xbox console."))
