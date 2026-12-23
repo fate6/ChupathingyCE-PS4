@@ -16,6 +16,7 @@ symbols in this file:
 
 #include "cseries.h"
 #include "text/text_group.h"
+#include "text/unicode.h"
 #include "tag_files/tag_groups.h"
 
 /* ---------- constants */
@@ -237,6 +238,22 @@ static wchar_t *custom_edition_keyboard_string(long tag_index, short string_inde
 
 /* ---------- public code */
 
+#ifdef HALO_PS4
+/* Platform-facing strings in the Xbox maps' string lists (the error dialogs
+and multiplayer game text) still name the Xbox console; show PS4 wording. */
+static wchar_t *ps4_console_string(wchar_t *string)
+{
+	static wchar_t saved_checkpoint[] = L"Saving last checkpoint...\r\nplease don't turn off\r\nyour PlayStation 4 console.";
+	static wchar_t waiting[] = L"Waiting for another PS4 console";
+
+	if (!ustrcmp(string, L"Saving last checkpoint...\r\nplease don't turn off\r\nyour Xbox console."))
+		return saved_checkpoint;
+	if (!ustrcmp(string, L"Waiting for another Xbox console"))
+		return waiting;
+	return string;
+}
+#endif
+
 char *string_list_get_string(long tag_index, short string_index)
 {
 	char *result = "<missing string>";
@@ -303,6 +320,9 @@ wchar_t *unicode_string_list_get_string(long tag_index, short string_index)
 		}
 	}
 
+#ifdef HALO_PS4
+	result = ps4_console_string(result);
+#endif
 	return result;
 }
 
