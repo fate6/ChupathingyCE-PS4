@@ -42,12 +42,19 @@ struct about_entry
 
 static const struct about_entry page[] =
 {
+#ifdef HALO_PS4
+	{ _line_heading, "CHUPATHINGY-PS4" },
+#else
 	{ _line_heading, "CHUPATHINGY" },
+#endif
 	{ _line_version, NULL },
 	{ _line_platform, NULL },
 	{ _line_text, "stats.chupathingy.org" },
 	{ _line_text, "github.com/ChupathingyCE/chupathingyce" },
 	{ _line_text, "By Milenko and contributors." },
+#ifdef HALO_PS4
+	{ _line_text, "PS4 port: fate6." },
+#endif
 	{ _line_gap, NULL },
 
 	{ _line_heading, "CONTRIBUTORS" },
@@ -232,8 +239,12 @@ void about_version(char *text, int size)
 
 void about_platform(char *text, int size)
 {
+#ifdef HALO_PS4
+	snprintf(text, (size_t)size, "%s, %d-bit", build_identity_platform(), (int)sizeof(void *) * 8);
+#else
 	snprintf(text, (size_t)size, "%s %s, %d-bit", build_identity_platform(), build_identity_architecture(),
 		(int)sizeof(void *) * 8);
+#endif
 }
 
 static void version_text(char *text, int size)
@@ -242,7 +253,11 @@ static void version_text(char *text, int size)
 	char version[LINE_SIZE - 16];
 
 	about_version(version, sizeof(version));
+#ifdef HALO_PS4
+	snprintf(text, (size_t)size, "Chupathingy-PS4 %s", version);
+#else
 	snprintf(text, (size_t)size, "Chupathingy %s", version);
+#endif
 }
 
 static int lines_make(const struct about_entry *entries, int entry_count, float width)

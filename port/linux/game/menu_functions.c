@@ -2771,6 +2771,11 @@ the rows after it keep their frames and words
 project, in the picture's place (its about_text) */
 #define CHUPATHINGY_ABOUT_FRAME 7
 #define CHUPATHINGY_ABOUT_LENGTH 512
+#ifdef HALO_PS4
+#define CHUPATHINGY_ABOUT_NAME "Chupathingy-PS4"
+#else
+#define CHUPATHINGY_ABOUT_NAME "Chupathingy"
+#endif
 
 /* The Chupathingy menus' SETTINGS (chupathingy/settings.xml, the list with
 a save_item) without ADVANCED SETUP, ADVANCED SETUP's place the seventh
@@ -2824,7 +2829,7 @@ static void chupathingy_about_version(struct widget_instance *about, char const 
 	char *word, *next;
 	int length = 0, start = 0;
 
-	snprintf(line, (size_t)size, "Chupathingy %s", version);
+	snprintf(line, (size_t)size, CHUPATHINGY_ABOUT_NAME " %s", version);
 	if (!ui_widget_port_text_box_room(about, &font_index, &width))
 		return;
 	draw_string_set_draw_mode(font_index, NONE, 0, 0, &color);
@@ -2868,6 +2873,7 @@ static void chupathingy_about_version(struct widget_instance *about, char const 
 static void chupathingy_settings_about(struct widget_instance *picture)
 {
 	extern char const *build_identity_watermark(void);
+	extern char const *build_identity_platform(void);
 #ifdef HALO_GAME_BROWSER
 	extern char const *build_identity_user_agent(void);
 #endif
@@ -2896,18 +2902,26 @@ static void chupathingy_settings_about(struct widget_instance *picture)
 #else
 	agent = "";
 #endif
+#ifdef HALO_PS4
+	(void)agent;
+	snprintf(platform, sizeof(platform), "%s, %d-bit", build_identity_platform(), (int)sizeof(void *) * 8);
+#else
 	open = strchr(agent, '(');
 	close = open ? strchr(open, ')') : NULL;
 	if (open && close)
 		snprintf(platform, sizeof(platform), "%.*s, %d-bit", (int)(close - open - 1), open + 1, (int)sizeof(void *) * 8);
 	else
 		snprintf(platform, sizeof(platform), "%d-bit", (int)sizeof(void *) * 8);
+#endif
 	chupathingy_about_version(about, version, first, sizeof(first));
 	snprintf(text, sizeof(text),
 		"%s\r\n"
 		"%s\r\n"
 		"\r\n"
 		"By Milenko and contributors.\r\n"
+#ifdef HALO_PS4
+		"PS4 port: fate6.\r\n"
+#endif
 		"\r\n"
 		"A fan-made port of the Halo: Combat\r\n"
 		"Evolved decompilation. Not affiliated\r\n"
@@ -2933,6 +2947,7 @@ CHANGES. */
 void pc_menu_settings_about_text(char *text, int size)
 {
 	extern char const *build_identity_watermark(void);
+	extern char const *build_identity_platform(void);
 #ifdef HALO_GAME_BROWSER
 	extern char const *build_identity_user_agent(void);
 #endif
@@ -2947,17 +2962,25 @@ void pc_menu_settings_about_text(char *text, int size)
 #else
 	agent = "";
 #endif
+#ifdef HALO_PS4
+	(void)agent;
+	snprintf(platform, sizeof(platform), "%s, %d-bit", build_identity_platform(), (int)sizeof(void *) * 8);
+#else
 	open = strchr(agent, '(');
 	close = open ? strchr(open, ')') : NULL;
 	if (open && close)
 		snprintf(platform, sizeof(platform), "%.*s, %d-bit", (int)(close - open - 1), open + 1, (int)sizeof(void *) * 8);
 	else
 		snprintf(platform, sizeof(platform), "%d-bit", (int)sizeof(void *) * 8);
+#endif
 	snprintf(text, (size_t)size,
-		"Chupathingy %s\n"
+		CHUPATHINGY_ABOUT_NAME " %s\n"
 		"%s\n"
 		"\n"
 		"By Milenko and contributors.\n"
+#ifdef HALO_PS4
+		"PS4 port: fate6.\n"
+#endif
 		"\n"
 		"A fan-made port of the Halo: Combat\n"
 		"Evolved decompilation. Not affiliated\n"

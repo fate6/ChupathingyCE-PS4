@@ -66,6 +66,9 @@ GUEST_ABI_FLAGS = [
     # halo_port_features.h)
     "-DHALO_CONSOLE=1",
     "-DHALO_PS4=1",
+    # this port's Delta Peer platform number: PS4 (delta.h's _delta_platform_ps4;
+    # without it local_platform() falls through to the Linux PC platform)
+    "-DHALO_DELTA_PLATFORM=_delta_platform_ps4",
     # the PS4's AMD Jaguar (SSE4.2, AVX, F16C, no AVX2)
     "-march=btver2",
     "-nostdinc",
